@@ -63,6 +63,8 @@ export interface User {
   title: string;
   phone: string;
   active: boolean;
+  /** Projects this person is allocated to. Used for Site Supervisor and Foreman. */
+  projectIds?: string[];
 }
 
 export interface Project {

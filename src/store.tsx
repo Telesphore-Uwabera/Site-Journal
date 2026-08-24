@@ -96,7 +96,7 @@ function seed(): AppState {
     { id: I.admin, name: "Jean Uwase", email: "admin@sitejournal.local", password: "SiteJournal2026!", role: "Organization Admin", title: "Organization Admin", phone: "+250 788 000 001", active: true },
     { id: I.pm, name: "Aline Mukamana", email: "pm@sitejournal.local", password: "SiteJournal2026!", role: "Project Manager", title: "Project Manager", phone: "+250 788 000 002", active: true },
     { id: I.eng, name: "Eric Ndayisaba", email: "engineer@sitejournal.local", password: "SiteJournal2026!", role: "Site Engineer", title: "Site Engineer", phone: "+250 788 000 003", active: true },
-    { id: I.sup, name: "Patrick Habimana", email: "supervisor@sitejournal.local", password: "SiteJournal2026!", role: "Site Supervisor", title: "Site Supervisor", phone: "+250 788 000 004", active: true },
+    { id: I.sup, name: "Patrick Habimana", email: "supervisor@sitejournal.local", password: "SiteJournal2026!", role: "Site Supervisor", title: "Site Supervisor", phone: "+250 788 000 004", active: true, projectIds: [I.pKcb] },
     { id: I.hse, name: "Grace Ingabire", email: "hse@sitejournal.local", password: "SiteJournal2026!", role: "HSE Officer", title: "HSE Officer", phone: "+250 788 000 005", active: true },
     { id: I.qe, name: "Diane Uwimana", email: "quality@sitejournal.local", password: "SiteJournal2026!", role: "Quality Engineer", title: "Quality Engineer", phone: "+250 788 000 006", active: true },
     ...workspaceLogins()
@@ -278,8 +278,8 @@ function seed(): AppState {
 function workspaceLogins(): User[] {
   return [
     { id: "user-teletech-admin", name: "Teletech Admin", email: "info.teletech.rw@gmail.com", password: "91073@Tecy", role: "Organization Admin", title: "Organization Admin", phone: "", active: true },
-    { id: "user-telesphore-sup", name: "Telesphore Uwabera", email: "uwaberatelesphore@gmail.com", password: "91073@Tecy", role: "Site Supervisor", title: "Site Supervisor", phone: "", active: true },
-    { id: "user-telesphore-rep", name: "Telesphore", email: "telesphore91073@gmail.com", password: "91073@Tecy", role: "Foreman", title: "Foreman", phone: "", active: true },
+    { id: "user-telesphore-sup", name: "Telesphore Uwabera", email: "uwaberatelesphore@gmail.com", password: "91073@Tecy", role: "Site Supervisor", title: "Site Supervisor", phone: "", active: true, projectIds: [I.pKcb, I.pMus] },
+    { id: "user-telesphore-rep", name: "Telesphore", email: "telesphore91073@gmail.com", password: "91073@Tecy", role: "Foreman", title: "Foreman", phone: "", active: true, projectIds: [I.pKcb] },
     { id: "user-superadmin", name: "Super Admin", email: "superadmin@sitejournal.dev", password: "91073@Tecy", role: "Super Admin", title: "Developer", phone: "", active: true }
   ];
 }
@@ -288,12 +288,18 @@ function withWorkspaceLogins(state: AppState): AppState {
   const users = [...state.users];
   for (const extra of workspaceLogins()) {
     const index = users.findIndex(u => u.email.toLowerCase() === extra.email.toLowerCase());
-    if (index >= 0) users[index] = { ...users[index], ...extra, id: users[index].id };
+    if (index >= 0) users[index] = { ...extra, ...users[index], id: users[index].id };
     else users.push(extra);
   }
   return {
     ...state,
-    users: users.map(u => (u.role as string) === "Reporter" ? { ...u, role: "Foreman", title: u.title === "Reporter" ? "Foreman" : u.title } : u)
+    users: users.map(u => {
+      const next = (u.role as string) === "Reporter" ? { ...u, role: "Foreman" as RoleName, title: u.title === "Reporter" ? "Foreman" : u.title } : u;
+      if (roleNeedsProjectAllocation(next.role) && next.projectIds === undefined) {
+        return { ...next, projectIds: state.projects.map(p => p.id) };
+      }
+      return next;
+    })
   };
 }
 
@@ -334,6 +340,31 @@ export function canManageProjects(role: RoleName) {
   return ["Super Admin", "Organization Admin", "Project Manager", "Site Engineer"].includes(role);
 }
 
+export function roleNeedsProjectAllocation(role: RoleName) {
+  return role === "Site Supervisor" || role === "Foreman";
+}
+
+export function userProjectIds(user: User | null | undefined, projects: Project[]) {
+  if (!user) return projects.map(p => p.id);
+  if (!roleNeedsProjectAllocation(user.role)) return projects.map(p => p.id);
+  return (user.projectIds ?? []).filter(id => projects.some(p => p.id === id));
+}
+
+export function projectsForUser(user: User | null | undefined, projects: Project[]) {
+  const allowed = new Set(userProjectIds(user, projects));
+  return projects.filter(p => allowed.has(p.id));
+}
+
+export function isAssignedToProject(user: User, projectId: string) {
+  return (user.projectIds ?? []).includes(projectId);
+}
+
+export function projectAssignmentLabel(user: User, projects: Project[]) {
+  if (!roleNeedsProjectAllocation(user.role)) return "All projects";
+  const names = (user.projectIds ?? []).map(id => projects.find(p => p.id === id)?.code).filter(Boolean);
+  return names.length ? names.join(", ") : "Unassigned";
+}
+
 export const workspaceRoles: RoleName[] = [
   "Organization Admin", "Project Owner / Client", "Project Manager", "Site Engineer", "Site Supervisor",
   "Foreman", "Quantity Surveyor", "HSE Officer", "Quality Engineer", "Architect / Consultant",
@@ -356,13 +387,13 @@ const allViews: View[] = [
 ];
 
 const viewsByRole: Record<RoleName, View[]> = {
-  "Super Admin": ["admin", ...allViews],
+  "Super Admin": ["admin", "projects", "reports", "settings", "audit"],
   "Organization Admin": allViews,
   "Project Manager": allViews,
   "Project Owner / Client": ["dashboard", "projects", "history", "instructions", "issues", "evidence", "approvals", "reports"],
   "Site Engineer": ["dashboard", "projects", "journal", "history", "activities", "resources", "materials", "quality", "instructions", "issues", "evidence", "approvals", "reports"],
   "Site Supervisor": ["dashboard", "journal", "history", "activities", "resources", "materials", "safety", "visitors", "issues", "evidence"],
-  "Foreman": ["dashboard", "journal", "history", "activities", "resources", "issues"],
+  "Foreman": ["dashboard", "journal", "history", "activities", "resources", "materials", "issues"],
   "Quantity Surveyor": ["dashboard", "journal", "history", "activities", "materials", "reports"],
   "HSE Officer": ["dashboard", "journal", "history", "safety", "visitors", "issues", "evidence", "reports"],
   "Quality Engineer": ["dashboard", "journal", "history", "quality", "issues", "evidence", "reports"],
@@ -395,7 +426,7 @@ function notify(list: NotificationItem[], item: Omit<NotificationItem, "id" | "c
 }
 
 function audit(list: AuditEvent[], actor: string, action: string, entity: string, detail: string): AuditEvent[] {
-  return [{ id: uid("au"), at: nowIso(), actor, action, entity, detail }, ...list].slice(0, 200);
+  return [{ id: uid("au"), at: nowIso(), actor, action, entity, detail }, ...list].slice(0, 400);
 }
 
 function recordLabel(record: { name?: string; title?: string; caption?: string; number?: string; trade?: string; subject?: string; id?: string }) {
@@ -434,6 +465,7 @@ export interface StoreApi {
   project: Project;
   site: Site;
   journal: Journal;
+  visibleProjects: Project[];
   online: boolean;
   saveState: string;
   login: (email: string, password: string) => string | null;
@@ -464,6 +496,7 @@ export interface StoreApi {
   removeZone: (id: string) => string | null;
   inviteUser: (user: User) => string | null;
   updateUser: (id: string, patch: Partial<User>) => string | null;
+  assignProjectStaff: (userId: string, projectId: string, assigned: boolean) => string | null;
   removeUser: (id: string) => string | null;
   resetPassword: (email: string, nextPassword: string) => string | null;
   updateSettings: (patch: Partial<Settings>) => void;
@@ -531,9 +564,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const actor = user?.name ?? "System";
 
   const api = useMemo<StoreApi>(() => {
-    const project = state.projects.find(p => p.id === state.currentProjectId) ?? state.projects[0];
-    const site = state.sites.find(s => s.id === state.currentSiteId) ?? state.sites[0];
-    const journal = state.journals.find(j => j.id === state.currentJournalId) ?? state.journals[0];
+    const visibleProjects = projectsForUser(user, state.projects);
+    const unassigned = Boolean(user && roleNeedsProjectAllocation(user.role) && !visibleProjects.length);
+    const project = unassigned
+      ? { id: "unassigned", name: "No project allocated", code: "", client: "", contractor: "", consultant: "", location: "", contractNo: "", startDate: "", endDate: "", status: "On hold" as const, timezone: "", description: "", progress: 0 }
+      : (visibleProjects.find(p => p.id === state.currentProjectId) ?? visibleProjects[0] ?? state.projects[0]);
+    const site = unassigned
+      ? { id: "unassigned", projectId: "unassigned", name: "Not allocated", location: "" }
+      : (state.sites.find(s => s.id === state.currentSiteId && s.projectId === project.id)
+        ?? state.sites.find(s => s.projectId === project.id)
+        ?? state.sites[0]);
+    const journal = unassigned
+      ? createJournal("unassigned", "unassigned", todayIso(), user?.name ?? "System", 0)
+      : (state.journals.find(j => j.id === state.currentJournalId && j.projectId === project.id && j.siteId === site.id)
+        ?? state.journals.find(j => j.projectId === project.id && j.siteId === site.id)
+        ?? state.journals[0]);
 
     return {
       state,
@@ -541,14 +586,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       project,
       site,
       journal,
+      visibleProjects,
       online,
       saveState,
       login(email, password) {
         const found = state.users.find(u => u.email.toLowerCase() === email.trim().toLowerCase() && u.password === password && u.active);
         if (!found) return "Incorrect email or password.";
+        const allowed = userProjectIds(found, state.projects);
+        const currentProjectId = allowed.includes(state.currentProjectId) ? state.currentProjectId : (allowed[0] ?? state.currentProjectId);
+        const firstSite = state.sites.find(s => s.projectId === currentProjectId);
+        const firstJournal = state.journals.find(j => j.projectId === currentProjectId && (!firstSite || j.siteId === firstSite.id));
         setState(prev => ({
           ...prev,
           sessionUserId: found.id,
+          currentProjectId,
+          currentSiteId: firstSite?.id ?? prev.currentSiteId,
+          currentJournalId: firstJournal?.id ?? prev.currentJournalId,
           auditLogs: audit(prev.auditLogs, found.name, "Login", "Session", `${found.email} signed in`)
         }));
         return null;
@@ -587,6 +640,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       },
       setViewProject(projectId) {
+        if (!projectsForUser(user, state.projects).some(p => p.id === projectId)) return;
         const firstSite = state.sites.find(s => s.projectId === projectId);
         const firstJournal = state.journals.find(j => j.projectId === projectId && (!firstSite || j.siteId === firstSite.id));
         setState(prev => ({
@@ -818,6 +872,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             currentProjectId: next.id,
             currentSiteId: firstSite?.id ?? prev.currentSiteId,
             currentJournalId: firstJournal?.id ?? prev.currentJournalId,
+            users: prev.users.map(u => u.projectIds ? { ...u, projectIds: u.projectIds.filter(pid => pid !== id) } : u),
             auditLogs: audit(prev.auditLogs, actor, "Deleted", "Project", removed?.name ?? id)
           };
         });
@@ -903,9 +958,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!member.email.trim() || !member.email.includes("@")) return "Enter a valid email address.";
         if (member.password.trim().length < 8) return "Password must be at least 8 characters.";
         if (state.users.some(u => u.email.toLowerCase() === member.email.trim().toLowerCase())) return "A user with that email already exists.";
+        const projectIds = roleNeedsProjectAllocation(member.role)
+          ? (member.projectIds?.length ? member.projectIds : [state.currentProjectId])
+          : undefined;
         setState(prev => ({
           ...prev,
-          users: [...prev.users, { ...member, name: member.name.trim(), email: member.email.trim() }],
+          users: [...prev.users, { ...member, name: member.name.trim(), email: member.email.trim(), projectIds }],
           auditLogs: audit(prev.auditLogs, actor, "Invited", "User", `${member.name} as ${member.role}`),
           notifications: notify(prev.notifications, { title: "Team member added", body: `${member.name} joined as ${member.role}.`, view: isSuperAdmin(member.role) || member.role === "Organization Admin" ? "admin" : "team" })
         }));
@@ -939,6 +997,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
         return null;
       },
+      assignProjectStaff(userId, projectId, assigned) {
+        if (!canManageTeam(user?.role ?? "Worker")) return "Your role cannot allocate people to projects.";
+        const target = state.users.find(u => u.id === userId);
+        if (!target) return "User not found.";
+        if (!roleNeedsProjectAllocation(target.role)) return "Allocate Site Supervisors and Foremen to projects.";
+        if (!state.projects.some(p => p.id === projectId)) return "Project not found.";
+        const current = new Set(target.projectIds ?? []);
+        if (assigned) current.add(projectId);
+        else current.delete(projectId);
+        const projectName = state.projects.find(p => p.id === projectId)?.name ?? projectId;
+        setState(prev => ({
+          ...prev,
+          users: prev.users.map(u => u.id === userId ? { ...u, projectIds: [...current] } : u),
+          auditLogs: audit(prev.auditLogs, actor, assigned ? "Assigned" : "Unassigned", "User", `${target.name} ${assigned ? "allocated to" : "removed from"} ${projectName}`)
+        }));
+        return null;
+      },
       removeUser(id) {
         if (!canManageTeam(user?.role ?? "Worker")) return "Your role cannot remove users.";
         if (id === user?.id) return "You cannot delete your own account.";
@@ -964,11 +1039,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (nextPassword.trim().length < 8) return "Password must be at least 8 characters.";
         const target = state.users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
         if (!target) return "No account found for that email on this device.";
-        if (!target.active) return "This account is deactivated. Ask Super Admin to restore it.";
+        const admin = state.users.find(u => u.id === state.sessionUserId);
+        const adminReset = isSuperAdmin(admin?.role ?? "Worker");
+        if (!target.active && !adminReset) return "This account is deactivated. Ask Super Admin to restore it.";
+        const actorName = adminReset ? (admin?.name ?? "Super Admin") : target.name;
         setState(prev => ({
           ...prev,
           users: prev.users.map(u => u.id === target.id ? { ...u, password: nextPassword } : u),
-          auditLogs: audit(prev.auditLogs, target.name, "Updated", "User", "Password reset on this device")
+          auditLogs: audit(prev.auditLogs, actorName, "Updated", "User", adminReset ? `Password reset for ${target.email}` : "Password reset on this device")
         }));
         return null;
       },
@@ -980,7 +1058,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       },
       updateOrganization(patch) {
-        setState(prev => ({ ...prev, organization: { ...prev.organization, ...patch } }));
+        setState(prev => ({
+          ...prev,
+          organization: { ...prev.organization, ...patch },
+          auditLogs: audit(prev.auditLogs, actor, "Updated", "Organization", Object.keys(patch).join(", "))
+        }));
       },
       markRead(id) {
         setState(prev => ({ ...prev, notifications: prev.notifications.map(n => n.id === id ? { ...n, read: true } : n) }));
@@ -996,39 +1078,66 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const q = query.trim().toLowerCase();
         if (q.length < 2) return [];
         const hits: SearchHit[] = [];
+        const allowed = new Set(userProjectIds(user, state.projects));
+        const inScope = (projectId: string) => allowed.has(projectId);
+        for (const p of state.projects) {
+          if (!inScope(p.id)) continue;
+          if (`${p.name} ${p.code} ${p.client} ${p.location}`.toLowerCase().includes(q)) {
+            hits.push({ id: p.id, title: p.name, subtitle: `${p.code} · ${p.client}`, view: "projects" });
+          }
+        }
+        const viewer = state.users.find(u => u.id === state.sessionUserId);
+        if (canManageTeam(viewer?.role ?? "Worker")) {
+          for (const u of state.users) {
+            if (`${u.name} ${u.email} ${u.role} ${u.phone}`.toLowerCase().includes(q)) {
+              hits.push({ id: u.id, title: u.name, subtitle: `${u.email} · ${u.role}`, view: isSuperAdmin(viewer?.role ?? "Worker") ? "admin" : "team" });
+            }
+          }
+        }
         for (const j of state.journals) {
+          if (!inScope(j.projectId)) continue;
           if (`${j.number} ${j.summary} ${j.status}`.toLowerCase().includes(q)) {
             hits.push({ id: j.id, title: j.number, subtitle: `${j.date} · ${j.status} · ${j.summary.slice(0, 80)}`, view: "journal" });
           }
         }
         for (const a of state.activities) {
+          if (!inScope(a.projectId)) continue;
           if (`${a.name} ${a.location} ${a.workPackage}`.toLowerCase().includes(q)) hits.push({ id: a.id, title: a.name, subtitle: `${a.location} · ${a.status}`, view: "activities" });
         }
         for (const i of state.issues) {
+          if (!inScope(i.projectId)) continue;
           if (`${i.number} ${i.title} ${i.category} ${i.cause}`.toLowerCase().includes(q)) hits.push({ id: i.id, title: `${i.number} ${i.title}`, subtitle: `${i.category} · ${i.status}`, view: "issues" });
         }
         for (const m of state.materials) {
+          if (!inScope(m.projectId)) continue;
           if (`${m.name} ${m.deliveryNote} ${m.supplier}`.toLowerCase().includes(q)) hits.push({ id: m.id, title: m.name, subtitle: `${m.deliveryNote} · ${m.supplier}`, view: "materials" });
         }
         for (const s of state.safety) {
+          if (!inScope(s.projectId)) continue;
           if (`${s.title} ${s.type} ${s.location}`.toLowerCase().includes(q)) hits.push({ id: s.id, title: s.title, subtitle: `${s.type} · ${s.risk}`, view: "safety" });
         }
         for (const qa of state.quality) {
+          if (!inScope(qa.projectId)) continue;
           if (`${qa.type} ${qa.reference} ${qa.ncr}`.toLowerCase().includes(q)) hits.push({ id: qa.id, title: qa.type, subtitle: qa.reference, view: "quality" });
         }
         for (const ins of state.instructions) {
+          if (!inScope(ins.projectId)) continue;
           if (`${ins.number} ${ins.subject}`.toLowerCase().includes(q)) hits.push({ id: ins.id, title: `${ins.number} ${ins.subject}`, subtitle: ins.status, view: "instructions" });
         }
         for (const lab of state.labor) {
+          if (!inScope(lab.projectId)) continue;
           if (`${lab.trade} ${lab.company} ${lab.workArea}`.toLowerCase().includes(q)) hits.push({ id: lab.id, title: lab.trade || lab.company, subtitle: `${lab.company} · ${lab.workers} workers`, view: "resources" });
         }
         for (const eq of state.equipment) {
+          if (!inScope(eq.projectId)) continue;
           if (`${eq.name} ${eq.assetId} ${eq.operator}`.toLowerCase().includes(q)) hits.push({ id: eq.id, title: eq.name, subtitle: `${eq.assetId} · ${eq.status}`, view: "resources" });
         }
         for (const v of state.visitors) {
+          if (!inScope(v.projectId)) continue;
           if (`${v.name} ${v.organization} ${v.purpose}`.toLowerCase().includes(q)) hits.push({ id: v.id, title: v.name, subtitle: `${v.organization} · ${v.purpose}`, view: "visitors" });
         }
         for (const p of state.photos) {
+          if (!inScope(p.projectId)) continue;
           if (`${p.caption} ${p.category}`.toLowerCase().includes(q)) hits.push({ id: p.id, title: p.caption, subtitle: p.category, view: "evidence" });
         }
         return hits.slice(0, 20);

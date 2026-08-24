@@ -154,17 +154,17 @@ Who can act on the journal:
 
 | Action | Who |
 | --- | --- |
-| Create / edit draft, returned or amended journals | Super Admin, Organization Admin, Project Manager, Site Engineer, Site Supervisor, Foreman, QS, HSE, Quality Engineer, Architect/Consultant, Contractor |
+| Create / edit draft, returned or amended journals | Organization Admin, Project Manager, Site Engineer, Site Supervisor, Foreman, QS, HSE, Quality Engineer, Architect/Consultant, Contractor |
 | Submit | Same as create/edit |
-| Approve, return, lock | Super Admin, Organization Admin, Project Manager, Site Engineer, Project Owner/Client, Architect/Consultant |
+| Approve, return, lock | Organization Admin, Project Manager, Site Engineer, Project Owner/Client, Architect/Consultant |
 | Amend an approved/locked journal | Create/edit roles |
-| Void | Super Admin, Organization Admin, Project Manager |
-| Read-only | Worker, Auditor, Project Owner/Client (no field CRUD) |
-| Cannot approve own journal | Everyone except Super Admin and Organization Admin |
+| Void | Organization Admin, Project Manager |
+| Read-only | Super Admin (platform only), Worker, Auditor, Project Owner/Client (no field CRUD) |
+| Cannot approve own journal | Everyone except Organization Admin |
 
 #### Super Admin — developer
 
-Controls the workspace. End users never see this panel or the Online / Saved locally status.
+Controls the workspace. End users never see this panel or the Online / Saved locally status. Super Admin does not fill daily journals or site registers.
 
 ```mermaid
 flowchart TD
@@ -175,11 +175,13 @@ flowchart TD
   B --> F[Reset demo data]
   B --> G[See Online / Saved locally diagnostics]
   C --> H[Admin can sign in and run the company workspace]
-  B --> I[Optional: open any project module to inspect]
-  I --> J[Command Center, journals, registers, reports, settings, audit]
+  B --> I[Projects and sites]
+  B --> J[Statistics with project and date filters]
+  B --> K[Settings]
+  B --> L[Audit trail with activity filters]
 ```
 
-**Functions:** Admin Panel; register admins; full user directory; all project modules; approve/void journals; project and team management.
+**Functions:** Admin Panel (system overview, account management, activity log); create any role; edit / deactivate / reset password / delete users; filter accounts and logs; projects and sites; workspace statistics with pie/bar charts and CSV; settings. No daily journal, registers, approvals or Command Center.
 
 #### Organization Admin
 

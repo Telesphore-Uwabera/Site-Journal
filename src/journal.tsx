@@ -1,11 +1,11 @@
 import { useState } from "react";
 import {
-  Camera, CheckCircle2, ClipboardCheck, FileDown, LockKeyhole, ShieldCheck
+  Camera, CheckCircle2, ClipboardCheck, FileDown, LockKeyhole, ShieldCheck, Trash2
 } from "lucide-react";
 import { compressImage, formatDate, formatWhen, journalEditable, journalRecords, canApproveRole, canEditRole, canManageTeam, useStore, viewsForRole } from "./store";
 import type { Journal, Photo } from "./types";
 import { CrudPanel } from "./records";
-import { EmptyState, Field, FormGrid, Modal, StatusBadge, BrandSelect } from "./ui";
+import { EmptyState, Field, FormGrid, IconBtn, Modal, StatusBadge, BrandSelect } from "./ui";
 
 type JournalSection =
   | "summary"
@@ -334,12 +334,16 @@ function EvidenceSection({ locked, setToast }: { locked: boolean; setToast: (msg
           <figure key={photo.id}>
             {photo.dataUrl ? <img className="photo-img" src={photo.dataUrl} alt={photo.caption} /> : <div className={`photo ${photo.category.toLowerCase().split(" ")[0]}`} />}
             <figcaption>
-              <strong>{photo.caption}</strong>
-              <span>{photo.category} · {photo.takenBy}</span>
-                  <button className="link-btn danger-link" type="button" onClick={() => {
+              <div className="fig-head">
+                <strong>{photo.caption}</strong>
+                {!locked && (
+                  <IconBtn label={`Delete ${photo.caption}`} tone="danger" onClick={() => {
                     const err = store.removeRecord("photos", photo.id);
                     if (err) setToast(err);
-                  }}>Remove</button>
+                  }}><Trash2 size={16} /></IconBtn>
+                )}
+              </div>
+              <span>{photo.category} · {photo.takenBy}</span>
             </figcaption>
           </figure>
         ))}

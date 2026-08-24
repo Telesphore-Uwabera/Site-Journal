@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { Activity, EquipmentLog, Instruction, Issue, LaborRecord, MaterialRecord, Photo, QualityRecord, RecordKind, SafetyRecord, Visitor } from "./types";
 import { journalEditable, canEditRole, uid, useStore } from "./store";
-import { ConfirmBar, DataTable, EmptyState, Field, Modal, StatusBadge, BrandSelect } from "./ui";
+import { ConfirmBar, DataTable, EmptyState, Field, IconBtn, Modal, StatusBadge, BrandSelect } from "./ui";
 
 export interface Ctx {
   projectId: string;
@@ -191,7 +192,7 @@ export const headersByKind: Record<RecordKind, string[]> = {
   visitors: ["Visitor", "Organization", "Purpose", "In / Out", "PPE", "Host", ""],
   instructions: ["No.", "Type", "Subject", "Priority", "Due", "Status", ""],
   issues: ["No.", "Title", "Category", "Lost hrs", "Owner", "Status", ""],
-  photos: ["Caption", "Category", "Taken by", "Location", "Time", "", ""]
+  photos: ["Caption", "Category", "Taken by", "Location", "Time", ""]
 };
 
 export function rowCells(kind: RecordKind, rec: AnyRec): ReactNode[] {
@@ -235,7 +236,7 @@ export function rowCells(kind: RecordKind, rec: AnyRec): ReactNode[] {
     }
     case "photos": {
       const a = rec as Photo;
-      return [a.caption, a.category, a.takenBy, a.location, a.takenAt.slice(11, 16) || "—", ""];
+      return [a.caption, a.category, a.takenBy, a.location, a.takenAt.slice(11, 16) || "—"];
     }
   }
 }
@@ -375,7 +376,7 @@ export function CrudPanel({
         <h2>{title}</h2>
         <div className="toolbar compact">
           <input className="filter-input" placeholder="Filter…" value={query} onChange={e => setQuery(e.target.value)} />
-          <button className="secondary-btn" type="button" onClick={openNew} disabled={!canAdd}>{addLabel ?? "Add record"}</button>
+          <button className="secondary-btn" type="button" onClick={openNew} disabled={!canAdd}><Plus size={16} /> {addLabel ?? "Add record"}</button>
         </div>
       </div>
       <DataTable
@@ -383,11 +384,11 @@ export function CrudPanel({
         rows={filtered.map(rec => [
           ...rowCells(kind, rec),
           <div className="row-actions" key="a">
-            <button className="link-btn" type="button" onClick={() => { setFormError(""); setEditing(rec); }} disabled={rowLocked(rec.journalId)}>Edit</button>
-            <button className="link-btn danger-link" type="button" onClick={() => { setFormError(""); setPendingDelete(rec); }} disabled={rowLocked(rec.journalId)}>Delete</button>
+            <IconBtn label="Edit record" disabled={rowLocked(rec.journalId)} onClick={() => { setFormError(""); setEditing(rec); }}><Pencil size={16} /></IconBtn>
+            <IconBtn label="Delete record" tone="danger" disabled={rowLocked(rec.journalId)} onClick={() => { setFormError(""); setPendingDelete(rec); }}><Trash2 size={16} /></IconBtn>
           </div>
         ])}
-        empty={<EmptyState title="No records yet" hint={!canAdd ? (writable ? "This journal is locked. Open today's draft or create an amendment." : "Your role is read-only.") : "Add the first record for this day."} action={canAdd ? <button className="secondary-btn" type="button" onClick={openNew}>Add record</button> : undefined} />}
+        empty={<EmptyState title="No records yet" hint={!canAdd ? (writable ? "This journal is locked. Open today's draft or create an amendment." : "Your role is read-only.") : "Add the first record for this day."} action={canAdd ? <button className="secondary-btn" type="button" onClick={openNew}><Plus size={16} /> Add record</button> : undefined} />}
       />
       {editing && (
         <Modal

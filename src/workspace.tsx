@@ -1,11 +1,143 @@
 import { useMemo, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Building2, Camera, FileDown, Mail, MapPinned, Pencil, ShieldCheck, Trash2, UserPlus, UsersRound
+  AlertTriangle, BarChart3, Building2, Camera, CheckCircle2, Eye, FileDown, KeyRound, Mail, MapPinned, Pencil,
+  Plus, RotateCcw, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, UsersRound
 } from "lucide-react";
-import type { Project, RoleName, Site, User } from "./types";
-import { canApproveRole, canEditRole, canManageProjects, canManageTeam, assignableRoles, compressImage, downloadText, formatDate, formatWhen, journalEditable, toCsv, uid, useStore } from "./store";
+import type { AuditEvent, Project, RoleName, Site, User } from "./types";
+import { canApproveRole, canEditRole, canManageProjects, canManageTeam, assignableRoles, compressImage, downloadText, formatDate, formatWhen, isAssignedToProject, isSuperAdmin, journalEditable, projectAssignmentLabel, roleNeedsProjectAllocation, toCsv, uid, useStore } from "./store";
 import { CrudPanel } from "./records";
-import { DataTable, EmptyState, Field, FormGrid, Modal, StatusBadge, BrandSelect, PasswordInput } from "./ui";
+import { BarChart, DataTable, EmptyState, Field, FormGrid, IconBtn, Modal, PieChart, StatusBadge, BrandSelect, PasswordInput, type ChartSlice } from "./ui";
+
+function UserActions({
+  user,
+  onEdit,
+  onDelete,
+  onReset,
+  setToast
+}: {
+  user: User;
+  onEdit: () => void;
+  onDelete: () => void;
+  onReset?: () => void;
+  setToast: (msg: string) => void;
+}) {
+  const store = useStore();
+  const self = user.id === store.user?.id;
+  return (
+    <div className="row-actions">
+      <IconBtn label={`Edit ${user.name}`} onClick={onEdit}><Pencil size={16} /></IconBtn>
+      {onReset && (
+        <IconBtn label={`Reset password for ${user.name}`} onClick={onReset}><KeyRound size={16} /></IconBtn>
+      )}
+      {!self && (
+        <IconBtn
+          label={user.active ? `Deactivate ${user.name}` : `Activate ${user.name}`}
+          tone={user.active ? "warn" : "success"}
+          onClick={() => {
+            const err = store.updateUser(user.id, { active: !user.active });
+            setToast(err ?? (user.active ? `${user.name} deactivated` : `${user.name} activated`));
+          }}
+        >
+          {user.active ? <UserX size={16} /> : <UserCheck size={16} />}
+        </IconBtn>
+      )}
+      {!self && (
+        <IconBtn label={`Delete ${user.name}`} tone="danger" onClick={onDelete}><Trash2 size={16} /></IconBtn>
+      )}
+    </div>
+  );
+}
+
+function lastLoginMap(logs: AuditEvent[]) {
+  const map = new Map<string, string>();
+  for (const event of logs) {
+    if (event.action === "Login" && event.entity === "Session" && !map.has(event.actor)) map.set(event.actor, event.at);
+  }
+  return map;
+}
+
+function inDateRange(iso: string, from: string, to: string) {
+  const day = iso.slice(0, 10);
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+}
+
+function filterUsers(users: User[], q: string, role: string, status: string) {
+  const query = q.trim().toLowerCase();
+  return users.filter(u => {
+    if (role === "admins" && u.role !== "Organization Admin" && u.role !== "Super Admin") return false;
+    if (role !== "all" && role !== "admins" && u.role !== role) return false;
+    if (status === "active" && !u.active) return false;
+    if (status === "deactivated" && u.active) return false;
+    if (!query) return true;
+    return `${u.name} ${u.email} ${u.role} ${u.phone}`.toLowerCase().includes(query);
+  });
+}
+
+function ProjectAssignmentFields({
+  projectIds,
+  onChange
+}: {
+  projectIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const store = useStore();
+  return (
+    <div className="staff-block compact">
+      <p className="hint">Allocate this person to the projects they may enter. Supervisors run the daily journal. Foremen record labor, plant and material usage.</p>
+      {store.state.projects.map(p => (
+        <label className="check-row" key={p.id}>
+          <input
+            type="checkbox"
+            checked={projectIds.includes(p.id)}
+            onChange={e => onChange(e.target.checked ? [...projectIds, p.id] : projectIds.filter(id => id !== p.id))}
+          />
+          {p.name} ({p.code})
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function ProjectStaffPanel({ projectId, setToast }: { projectId: string; setToast: (msg: string) => void }) {
+  const store = useStore();
+  const supervisors = store.state.users.filter(u => u.active && u.role === "Site Supervisor");
+  const foremen = store.state.users.filter(u => u.active && u.role === "Foreman");
+  const toggle = (member: User) => {
+    const assigned = isAssignedToProject(member, projectId);
+    const err = store.assignProjectStaff(member.id, projectId, !assigned);
+    setToast(err ?? (assigned ? `${member.name} removed from this project` : `${member.name} allocated to this project`));
+  };
+  const row = (member: User, hint: string) => {
+    const on = isAssignedToProject(member, projectId);
+    return (
+      <label className={`staff-row ${on ? "on" : ""}`} key={member.id}>
+        <input type="checkbox" checked={on} onChange={() => toggle(member)} />
+        <div>
+          <b>{member.name}</b>
+          <span>{hint}</span>
+        </div>
+      </label>
+    );
+  };
+  return (
+    <div className="staff-block">
+      <h3>People on this project</h3>
+      <p className="hint">Organization Admin allocates who works here. Supervisors run the site day. Foremen record usages — labor, plant and materials.</p>
+      <p className="subhead">Site Supervisors</p>
+      <div className="staff-list">
+        {supervisors.map(u => row(u, u.email))}
+        {!supervisors.length && <p className="hint">Invite a Site Supervisor from Team first.</p>}
+      </div>
+      <p className="subhead">Foremen</p>
+      <div className="staff-list">
+        {foremen.map(u => row(u, "Records labor, plant and material usage"))}
+        {!foremen.length && <p className="hint">Invite a Foreman from Team first.</p>}
+      </div>
+    </div>
+  );
+}
 
 export function Dashboard() {
   const store = useStore();
@@ -100,6 +232,8 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
   const sites = store.state.sites.filter(s => s.projectId === store.project.id);
   const zones = store.state.zones.filter(z => sites.some(s => s.id === z.siteId));
   const siteZones = store.state.zones.filter(z => z.siteId === store.site.id);
+  const visibleProjects = store.visibleProjects;
+  const staffCount = (projectId: string, role: RoleName) => store.state.users.filter(u => u.active && u.role === role && isAssignedToProject(u, projectId)).length;
 
   const create = () => {
     const err = store.addProject({
@@ -131,14 +265,19 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
     <section className="grid-two">
       <div className="panel">
         <div className="panel-head">
-          <div><h2>{store.state.organization.name}</h2><p>Switch project, edit setup, or add a site and zone.</p></div>
-          {canEdit && <button className="secondary-btn" type="button" onClick={() => setOpen(true)}>New project</button>}
+          <div>
+            <h2>{store.state.organization.name}</h2>
+            <p>{canDelete
+              ? "Projects under your control. Allocate a Site Supervisor to run the journal and a Foreman to record labor, plant and material usage."
+              : "Switch project, edit setup, or add a site and zone."}</p>
+          </div>
+          {canEdit && <button className="secondary-btn" type="button" onClick={() => setOpen(true)}><Plus size={16} /> New project</button>}
         </div>
         <div className="project-switch">
-          {store.state.projects.map(p => (
+          {visibleProjects.map(p => (
             <button className={`project-chip ${p.id === store.project.id ? "active" : ""}`} type="button" key={p.id} onClick={() => store.setViewProject(p.id)}>
               <strong>{p.name}</strong>
-              <span>{p.code} · {p.status}</span>
+              <span>{p.code} · {p.status} · {staffCount(p.id, "Site Supervisor")} supervisors · {staffCount(p.id, "Foreman")} foremen</span>
             </button>
           ))}
         </div>
@@ -160,6 +299,7 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
           <Field label="Progress %"><input type="number" disabled={!canEdit} value={store.project.progress} onChange={e => patch({ progress: Number(e.target.value) })} /></Field>
         </FormGrid>
         <Field label="Description"><textarea rows={3} disabled={!canEdit} value={store.project.description} onChange={e => patch({ description: e.target.value })} /></Field>
+        {canDelete && <ProjectStaffPanel projectId={store.project.id} setToast={setToast} />}
         {canDelete && store.state.projects.length > 1 && (
           <div className="toolbar">
             <button className="secondary-btn danger-btn" type="button" onClick={() => setDeleteProject(true)}><Trash2 size={16} /> Delete project</button>
@@ -169,7 +309,7 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
       <div className="panel">
         <div className="panel-head">
           <h2>Sites & zones</h2>
-          {canEdit && <button className="secondary-btn" type="button" onClick={() => { setSiteDraft({ name: "", location: "" }); setSiteOpen(true); }}>Add site</button>}
+          {canEdit && <button className="secondary-btn" type="button" onClick={() => { setSiteDraft({ name: "", location: "" }); setSiteOpen(true); }}><Plus size={16} /> Add site</button>}
         </div>
         {sites.map(site => (
           <div className={`site-row ${site.id === store.site.id ? "active" : ""}`} key={site.id}>
@@ -179,8 +319,8 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
             </button>
             {canEdit && (
               <div className="row-actions">
-                <button className="link-btn" type="button" onClick={() => setSiteEdit(site)}><Pencil size={14} /> Edit</button>
-                <button className="link-btn danger-link" type="button" onClick={() => setDeleteSiteId(site.id)}><Trash2 size={14} /> Delete</button>
+                <IconBtn label={`Edit ${site.name}`} onClick={() => setSiteEdit(site)}><Pencil size={16} /></IconBtn>
+                <IconBtn label={`Delete ${site.name}`} tone="danger" onClick={() => setDeleteSiteId(site.id)}><Trash2 size={16} /></IconBtn>
               </div>
             )}
           </div>
@@ -200,10 +340,10 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
             <span className="zone-chip" key={z.id}>
               {z.name}
               {canEdit && (
-                <button className="zone-remove" type="button" aria-label={`Delete ${z.name}`} onClick={() => {
+                <IconBtn label={`Delete ${z.name}`} tone="danger" onClick={() => {
                   const err = store.removeZone(z.id);
                   setToast(err ?? "Zone deleted");
-                }}>×</button>
+                }}><Trash2 size={14} /></IconBtn>
               )}
             </span>
           ))}
@@ -293,10 +433,14 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
   const [pendingDelete, setPendingDelete] = useState<User | null>(null);
-  const [draft, setDraft] = useState({ name: "", email: "", role: "Site Supervisor" as RoleName, title: "", phone: "", password: "" });
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [draft, setDraft] = useState({ name: "", email: "", role: "Site Supervisor" as RoleName, title: "", phone: "", password: "", projectIds: [] as string[] });
   const roles = assignableRoles(store.user?.role ?? "Worker");
   const grouped = roles.map(role => ({ role, users: store.state.users.filter(u => u.role === role) }));
   const canManage = canManageTeam(store.user?.role ?? "Worker");
+  const directory = filterUsers(store.state.users, query, roleFilter, statusFilter);
 
   const invite = () => {
     const err = store.inviteUser({
@@ -307,12 +451,13 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
       role: draft.role,
       title: draft.title || draft.role,
       phone: draft.phone,
-      active: true
+      active: true,
+      projectIds: roleNeedsProjectAllocation(draft.role) ? draft.projectIds : undefined
     });
     setToast(err ?? `${draft.name} invited`);
     if (!err) {
       setOpen(false);
-      setDraft({ name: "", email: "", role: "Site Supervisor", title: "", phone: "", password: "" });
+      setDraft({ name: "", email: "", role: "Site Supervisor", title: "", phone: "", password: "", projectIds: [store.project.id] });
     }
   };
 
@@ -325,7 +470,8 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
       title: editing.title || editing.role,
       phone: editing.phone,
       password: editing.password,
-      active: editing.active
+      active: editing.active,
+      projectIds: roleNeedsProjectAllocation(editing.role) ? editing.projectIds ?? [] : editing.projectIds
     });
     setToast(err ?? `${editing.name} updated`);
     if (!err) setEditing(null);
@@ -336,9 +482,9 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
       <div className="panel-head">
         <div>
           <h2>Users, roles & permissions</h2>
-          <p>{store.state.users.length} users. Invite, edit, deactivate or remove people on this device.</p>
+          <p>{store.state.users.length} users. Invite staff, then allocate supervisors and foremen to projects.</p>
         </div>
-        {canManage && <button className="secondary-btn" type="button" onClick={() => setOpen(true)}><Mail size={17} /> Invite user</button>}
+        {canManage && <button className="secondary-btn" type="button" onClick={() => { setDraft(d => ({ ...d, projectIds: [store.project.id] })); setOpen(true); }}><Mail size={17} /> Invite user</button>}
       </div>
       <div className="role-grid">
         {grouped.map(g => (
@@ -350,27 +496,24 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
         ))}
       </div>
       <h3 className="subhead">Directory</h3>
+      <div className="filter-bar">
+        <Field label="Search"><input className="filter-input" placeholder="Name, email, phone…" value={query} onChange={e => setQuery(e.target.value)} /></Field>
+        <Field label="Role">
+          <BrandSelect value={roleFilter} onChange={setRoleFilter} options={[{ value: "all", label: "All roles" }, ...roles.map(r => ({ value: r, label: r }))]} />
+        </Field>
+        <Field label="Status">
+          <BrandSelect value={statusFilter} onChange={setStatusFilter} options={[{ value: "all", label: "All statuses" }, { value: "active", label: "Active" }, { value: "deactivated", label: "Deactivated" }]} />
+        </Field>
+      </div>
       <DataTable
-        headers={["Name", "Email", "Role", "Phone", "Status", ""]}
-        rows={store.state.users.map(u => [
-          u.name, u.email, u.role, u.phone || "—", <StatusBadge status={u.active ? "Active" : "On hold"} />,
+        headers={["Name", "Email", "Role", "Projects", "Phone", "Status", ""]}
+        rows={directory.map(u => [
+          u.name, u.email, u.role, projectAssignmentLabel(u, store.state.projects), u.phone || "—", <StatusBadge status={u.active ? "Active" : "On hold"} />,
           canManage ? (
-            <div className="row-actions" key={u.id}>
-              <button className="link-btn" type="button" onClick={() => setEditing({ ...u })}>Edit</button>
-              {u.id !== store.user?.id && (
-                <button className="link-btn" type="button" onClick={() => {
-                  const err = store.updateUser(u.id, { active: !u.active });
-                  setToast(err ?? (u.active ? `${u.name} deactivated` : `${u.name} activated`));
-                }}>
-                  {u.active ? "Deactivate" : "Activate"}
-                </button>
-              )}
-              {u.id !== store.user?.id && (
-                <button className="link-btn danger-link" type="button" onClick={() => setPendingDelete(u)}>Delete</button>
-              )}
-            </div>
+            <UserActions key={u.id} user={u} setToast={setToast} onEdit={() => setEditing({ ...u })} onDelete={() => setPendingDelete(u)} />
           ) : "—"
         ])}
+        empty={<EmptyState title="No users match" hint="Clear search or filters." />}
       />
       {open && (
         <Modal title="Invite user" onClose={() => setOpen(false)} footer={
@@ -388,6 +531,9 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
             <Field label="Phone"><input value={draft.phone} onChange={e => setDraft({ ...draft, phone: e.target.value })} /></Field>
             <Field label="Password"><PasswordInput value={draft.password} onChange={value => setDraft({ ...draft, password: value })} autoComplete="new-password" /></Field>
           </FormGrid>
+          {roleNeedsProjectAllocation(draft.role) && (
+            <ProjectAssignmentFields projectIds={draft.projectIds} onChange={projectIds => setDraft({ ...draft, projectIds })} />
+          )}
           <p className="hint">They can sign in on this device with the password you set.</p>
         </Modal>
       )}
@@ -407,6 +553,12 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
             <Field label="Phone"><input value={editing.phone} onChange={e => setEditing({ ...editing, phone: e.target.value })} /></Field>
             <Field label="Password"><PasswordInput value={editing.password} onChange={value => setEditing({ ...editing, password: value })} autoComplete="new-password" /></Field>
           </FormGrid>
+          {roleNeedsProjectAllocation(editing.role) && (
+            <ProjectAssignmentFields
+              projectIds={editing.projectIds ?? []}
+              onChange={projectIds => setEditing({ ...editing, projectIds })}
+            />
+          )}
         </Modal>
       )}
       {pendingDelete && (
@@ -451,15 +603,15 @@ export function ApprovalsView({ setToast, openJournal }: { setToast: (msg: strin
           j.preparedBy,
           <StatusBadge status={j.status} />,
           <div className="row-actions" key={j.id}>
-            <button className="link-btn" type="button" onClick={() => { store.setJournal(j.id); openJournal(); setToast(`Opened ${j.number}`); }}>Review</button>
+            <IconBtn label={`Review ${j.number}`} onClick={() => { store.setJournal(j.id); openJournal(); setToast(`Opened ${j.number}`); }}><Eye size={16} /></IconBtn>
             {canApprove && (j.status === "Submitted" || j.status === "Amended") && (
-              <button className="link-btn" type="button" onClick={() => {
+              <IconBtn label={`Approve ${j.number}`} tone="success" onClick={() => {
                 const err = store.approveJournal(j.id);
                 setToast(err ?? `${j.number} approved`);
-              }}>Approve</button>
+              }}><CheckCircle2 size={16} /></IconBtn>
             )}
             {canApprove && j.status === "Submitted" && (
-              <button className="link-btn danger-link" type="button" onClick={() => { setReturning(j.id); setComments(j.reviewerComments); }}>Return</button>
+              <IconBtn label={`Return ${j.number}`} tone="danger" onClick={() => { setReturning(j.id); setComments(j.reviewerComments); }}><RotateCcw size={16} /></IconBtn>
             )}
           </div>
         ])}
@@ -487,89 +639,213 @@ export function ApprovalsView({ setToast, openJournal }: { setToast: (msg: strin
 
 export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
   const store = useStore();
+  const platform = isSuperAdmin(store.user?.role ?? "Worker");
   const pid = store.project.id;
-  const reports = [
-    ["Daily site journal", "Print the current journal as a PDF-ready report", () => window.print()],
-    ["Labor report", "CSV of workforce hours for this project", () => {
-      downloadText(`labor-${store.project.code}.csv`, toCsv(
+  const state = store.state;
+  const [projectFilter, setProjectFilter] = useState(platform ? "all" : pid);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const stats = useMemo(() => {
+    const projectOk = (projectId: string) => {
+      if (!platform) return projectId === pid;
+      return projectFilter === "all" || projectId === projectFilter;
+    };
+    const journals = state.journals.filter(j => projectOk(j.projectId) && inDateRange(j.date, from, to));
+    const journalIds = new Set(journals.map(j => j.id));
+    const dated = (journalId: string) => journalIds.has(journalId);
+    const issues = state.issues.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const safety = state.safety.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const quality = state.quality.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const labor = state.labor.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const journalOrder = ["Draft", "Submitted", "Returned", "Amended", "Approved", "Locked", "Voided"];
+    const statusColor: Record<string, string> = {
+      Draft: "#5b7c8a", Submitted: "#236094", Returned: "#c65a21", Amended: "#a97911",
+      Approved: "#19704f", Locked: "#132225", Voided: "#b93232",
+      Active: "#19766f", "On hold": "#a97911", Completed: "#132225",
+      Low: "#19766f", Medium: "#f3b04d", High: "#c65a21", Critical: "#b93232",
+      Pass: "#19766f", Conditional: "#f3b04d", Fail: "#b93232"
+    };
+    const paint = (rows: ChartSlice[]) => rows.map(row => ({ ...row, color: statusColor[row.label] ?? row.color }));
+    return {
+      journals,
+      issues,
+      safety,
+      quality,
+      labor,
+      users: tally(state.users, u => u.role),
+      accounts: [
+        { label: "Active", value: state.users.filter(u => u.active).length, color: "#19766f" },
+        { label: "Deactivated", value: state.users.filter(u => !u.active).length, color: "#b93232" }
+      ],
+      projects: paint(tally(state.projects, p => p.status)),
+      journalBars: paint(journalOrder.map(label => ({ label, value: journals.filter(j => j.status === label).length }))),
+      issueBars: tally(issues, i => i.category).slice(0, 8),
+      lostHours: sumBy(issues, i => i.category, i => i.lostHours).slice(0, 8),
+      safetyPie: paint(tally(safety, s => s.risk)),
+      qualityPie: paint(tally(quality, q => q.result)),
+      laborBars: sumBy(labor, l => l.trade || l.company || "Unspecified", l => l.workers).slice(0, 8)
+    };
+  }, [platform, pid, state, projectFilter, from, to]);
+
+  const reports: Array<[string, string, () => void]> = [
+    ...(!platform ? [["Daily site journal", "Print the current journal as a PDF-ready report", () => window.print()] as [string, string, () => void]] : []),
+    ["Users directory", "CSV of accounts, roles and status", () => {
+      downloadText("users.csv", toCsv(
+        ["Name", "Email", "Role", "Phone", "Status"],
+        state.users.map(u => [u.name, u.email, u.role, u.phone, u.active ? "Active" : "Deactivated"])
+      ));
+    }],
+    ["Labor report", "CSV of workforce hours", () => {
+      downloadText(`labor.csv`, toCsv(
         ["Date", "Trade", "Company", "Workers", "Hours", "OT", "Area"],
-        store.state.labor.filter(r => r.projectId === pid).map(r => {
-          const j = store.state.journals.find(x => x.id === r.journalId);
+        stats.labor.map(r => {
+          const j = state.journals.find(x => x.id === r.journalId);
           return [j?.date ?? "", r.trade, r.company, r.workers, r.hours, r.overtime, r.workArea];
         })
       ));
     }],
     ["Equipment utilization", "CSV of plant hours and downtime", () => {
-      downloadText(`equipment-${store.project.code}.csv`, toCsv(
+      const rows = platform ? state.equipment : state.equipment.filter(r => r.projectId === pid);
+      downloadText(`equipment.csv`, toCsv(
         ["Equipment", "Asset", "Status", "Operating", "Idle", "Downtime", "Reason"],
-        store.state.equipment.filter(r => r.projectId === pid).map(r => [r.name, r.assetId, r.status, r.operatingHours, r.idleHours, r.downtime, r.downtimeReason])
+        rows.map(r => [r.name, r.assetId, r.status, r.operatingHours, r.idleHours, r.downtime, r.downtimeReason])
       ));
     }],
     ["Material deliveries", "CSV of receipts, rejections and usage", () => {
-      downloadText(`materials-${store.project.code}.csv`, toCsv(
+      const rows = platform ? state.materials : state.materials.filter(r => r.projectId === pid);
+      downloadText(`materials.csv`, toCsv(
         ["Material", "DN", "Supplier", "Delivered", "Accepted", "Rejected", "Used"],
-        store.state.materials.filter(r => r.projectId === pid).map(r => [r.name, r.deliveryNote, r.supplier, r.qtyDelivered, r.qtyAccepted, r.qtyRejected, r.qtyUsed])
+        rows.map(r => [r.name, r.deliveryNote, r.supplier, r.qtyDelivered, r.qtyAccepted, r.qtyRejected, r.qtyUsed])
       ));
     }],
     ["Safety register", "CSV of toolbox talks, observations and incidents", () => {
-      downloadText(`safety-${store.project.code}.csv`, toCsv(
+      downloadText(`safety.csv`, toCsv(
         ["Type", "Title", "Risk", "Location", "Status", "Owner"],
-        store.state.safety.filter(r => r.projectId === pid).map(r => [r.type, r.title, r.risk, r.location, r.status, r.owner])
+        stats.safety.map(r => [r.type, r.title, r.risk, r.location, r.status, r.owner])
       ));
     }],
     ["Quality / NCR", "CSV of inspections and defects", () => {
-      downloadText(`quality-${store.project.code}.csv`, toCsv(
+      downloadText(`quality.csv`, toCsv(
         ["Type", "Ref", "Result", "Inspector", "NCR", "Status"],
-        store.state.quality.filter(r => r.projectId === pid).map(r => [r.type, r.reference, r.result, r.inspector, r.ncr, r.status])
+        stats.quality.map(r => [r.type, r.reference, r.result, r.inspector, r.ncr, r.status])
       ));
     }],
     ["Issue & delay register", "CSV of delays and actions", () => {
-      downloadText(`issues-${store.project.code}.csv`, toCsv(
+      downloadText(`issues.csv`, toCsv(
         ["No.", "Title", "Category", "Lost hours", "Owner", "Status"],
-        store.state.issues.filter(r => r.projectId === pid).map(r => [r.number, r.title, r.category, r.lostHours, r.owner, r.status])
+        stats.issues.map(r => [r.number, r.title, r.category, r.lostHours, r.owner, r.status])
       ));
     }],
-    ["Visitor log", "CSV of site access", () => {
-      downloadText(`visitors-${store.project.code}.csv`, toCsv(
-        ["Name", "Organization", "Purpose", "In", "Out", "Host"],
-        store.state.visitors.filter(r => r.projectId === pid).map(r => [r.name, r.organization, r.purpose, r.timeIn, r.timeOut, r.host])
-      ));
-    }],
-    ["Instruction / RFI register", "CSV of instructions and RFIs", () => {
-      downloadText(`instructions-${store.project.code}.csv`, toCsv(
-        ["No.", "Type", "Subject", "Priority", "Due", "Status"],
-        store.state.instructions.filter(r => r.projectId === pid).map(r => [r.number, r.kind, r.subject, r.priority, r.dueDate, r.status])
+    ["Journals", "CSV of journal workflow status", () => {
+      downloadText(`journals.csv`, toCsv(
+        ["Number", "Date", "Status", "Prepared by", "Approved by"],
+        stats.journals.map(j => [j.number, j.date, j.status, j.preparedBy, j.approvedBy || "—"])
       ));
     }],
     ["Audit trail", "CSV of immutable activity history", () => {
-      downloadText(`audit-${store.project.code}.csv`, toCsv(
+      downloadText(`audit.csv`, toCsv(
         ["When", "Actor", "Action", "Entity", "Detail"],
-        store.state.auditLogs.map(r => [r.at, r.actor, r.action, r.entity, r.detail])
+        state.auditLogs.map(r => [r.at, r.actor, r.action, r.entity, r.detail])
       ));
     }]
-  ] as const;
+  ];
+
+  const openIssues = stats.issues.filter(i => i.status === "Open" || i.status === "Overdue" || i.status === "In progress").length;
+  const pending = stats.journals.filter(j => j.status === "Submitted" || j.status === "Amended").length;
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2>Reports</h2>
-          <p>Generated from live structured records for {store.project.name}. Print uses the current daily journal.</p>
+    <section className="stack-panels">
+      <div className="metric-grid">
+        <article className="metric good">
+          <span>{platform ? "Workspace users" : "Project journals"}</span>
+          <strong>{platform ? state.users.length : stats.journals.length}</strong>
+        </article>
+        <article className="metric">
+          <span>Projects</span>
+          <strong>{state.projects.length}</strong>
+        </article>
+        <article className={`metric ${pending ? "warn" : "good"}`}>
+          <span>Journals in review</span>
+          <strong>{pending}</strong>
+        </article>
+        <article className={`metric ${openIssues ? "danger" : "good"}`}>
+          <span>Open issues</span>
+          <strong>{openIssues}</strong>
+        </article>
+      </div>
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Statistics</h2>
+            <p>{platform ? "Workspace-wide charts. Filter by project and journal date." : `Live charts for ${store.project.name}.`}</p>
+          </div>
+        </div>
+        <div className="filter-bar">
+          {platform && (
+            <Field label="Project">
+              <BrandSelect
+                value={projectFilter}
+                onChange={setProjectFilter}
+                options={[{ value: "all", label: "All projects" }, ...state.projects.map(p => ({ value: p.id, label: p.name }))]}
+              />
+            </Field>
+          )}
+          <Field label="From"><input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
+          <Field label="To"><input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
+        </div>
+        <div className="chart-grid">
+          <PieChart title="Accounts" slices={stats.accounts} />
+          <PieChart title="Projects by status" slices={stats.projects} />
+          <BarChart title="Users by role" slices={stats.users} horizontal />
+          <BarChart title="Journals by status" slices={stats.journalBars} />
+          <PieChart title="HSE risk mix" slices={stats.safetyPie} />
+          <PieChart title="Quality results" slices={stats.qualityPie} />
+          <BarChart title="Issues by category" slices={stats.issueBars} horizontal />
+          <BarChart title="Lost hours by delay cause" slices={stats.lostHours} horizontal />
+        </div>
+        <div className="chart-grid single-chart">
+          <BarChart title="Crew on site by trade" slices={stats.laborBars} horizontal />
         </div>
       </div>
-      <div className="report-grid">
-        {reports.map(([name, hint, run]) => (
-          <article className="report-card" key={name}>
-            <div>
-              <strong>{name}</strong>
-              <p>{hint}</p>
-            </div>
-            <button className="secondary-btn" type="button" onClick={() => { run(); setToast(`${name} exported`); }}><FileDown size={16} /> Export</button>
-          </article>
-        ))}
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Exports</h2>
+            <p>Download CSV {platform ? "for the whole workspace" : `for ${store.project.name}`}.</p>
+          </div>
+        </div>
+        <div className="report-grid">
+          {reports.map(([name, hint, run]) => (
+            <article className="report-card" key={name}>
+              <div>
+                <strong>{name}</strong>
+                <p>{hint}</p>
+              </div>
+              <button className="secondary-btn" type="button" onClick={() => { run(); setToast(`${name} exported`); }}><FileDown size={16} /> Export</button>
+            </article>
+          ))}
+        </div>
       </div>
     </section>
   );
+}
+
+function tally<T>(items: T[], key: (item: T) => string): ChartSlice[] {
+  const map = new Map<string, number>();
+  for (const item of items) {
+    const label = key(item) || "Unspecified";
+    map.set(label, (map.get(label) ?? 0) + 1);
+  }
+  return [...map.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+}
+
+function sumBy<T>(items: T[], key: (item: T) => string, amount: (item: T) => number): ChartSlice[] {
+  const map = new Map<string, number>();
+  for (const item of items) {
+    const label = key(item) || "Unspecified";
+    map.set(label, (map.get(label) ?? 0) + amount(item));
+  }
+  return [...map.entries()].map(([label, value]) => ({ label, value: Math.round(value * 10) / 10 })).sort((a, b) => b.value - a.value);
 }
 
 export function SettingsView({ setToast }: { setToast: (msg: string) => void }) {
@@ -614,22 +890,65 @@ export function SettingsView({ setToast }: { setToast: (msg: string) => void }) 
 }
 
 export function AuditView() {
+  return <AuditLogPanel title="Audit trail" hint="Immutable history of logins, account changes, journals, projects and exports." />;
+}
+
+function AuditLogPanel({ title, hint }: { title: string; hint: string }) {
   const store = useStore();
   const [q, setQ] = useState("");
+  const [action, setAction] = useState("all");
+  const [entity, setEntity] = useState("all");
+  const [actor, setActor] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const logs = store.state.auditLogs;
+  const actions = useMemo(() => ["all", ...Array.from(new Set(logs.map(a => a.action)))], [logs]);
+  const entities = useMemo(() => ["all", ...Array.from(new Set(logs.map(a => a.entity)))], [logs]);
+  const actors = useMemo(() => ["all", ...Array.from(new Set(logs.map(a => a.actor)))], [logs]);
   const rows = useMemo(() => {
     const query = q.trim().toLowerCase();
-    return store.state.auditLogs.filter(a => !query || `${a.actor} ${a.action} ${a.entity} ${a.detail}`.toLowerCase().includes(query));
-  }, [q, store.state.auditLogs]);
+    return logs.filter(a => {
+      if (action !== "all" && a.action !== action) return false;
+      if (entity !== "all" && a.entity !== entity) return false;
+      if (actor !== "all" && a.actor !== actor) return false;
+      if (!inDateRange(a.at, from, to)) return false;
+      if (!query) return true;
+      return `${a.actor} ${a.action} ${a.entity} ${a.detail}`.toLowerCase().includes(query);
+    });
+  }, [logs, q, action, entity, actor, from, to]);
+
   return (
     <section className="panel">
       <div className="panel-head">
-        <div><h2>Audit trail</h2><p>Immutable history of creates, edits, submissions, approvals and exports.</p></div>
-        <input className="filter-input" placeholder="Filter audit…" value={q} onChange={e => setQ(e.target.value)} />
+        <div>
+          <h2>{title}</h2>
+          <p>{hint} Showing {rows.length} of {logs.length} events.</p>
+        </div>
+        <button className="secondary-btn" type="button" onClick={() => {
+          downloadText("activity-log.csv", toCsv(
+            ["When", "Actor", "Action", "Entity", "Detail"],
+            rows.map(a => [a.at, a.actor, a.action, a.entity, a.detail])
+          ));
+        }}><FileDown size={16} /> Export log</button>
+      </div>
+      <div className="filter-bar">
+        <Field label="Search"><input className="filter-input" placeholder="Actor, action, detail…" value={q} onChange={e => setQ(e.target.value)} /></Field>
+        <Field label="Action">
+          <BrandSelect value={action} onChange={setAction} options={actions.map(item => ({ value: item, label: item === "all" ? "All actions" : item }))} />
+        </Field>
+        <Field label="Entity">
+          <BrandSelect value={entity} onChange={setEntity} options={entities.map(item => ({ value: item, label: item === "all" ? "All entities" : item }))} />
+        </Field>
+        <Field label="Actor">
+          <BrandSelect value={actor} onChange={setActor} options={actors.map(item => ({ value: item, label: item === "all" ? "All actors" : item }))} />
+        </Field>
+        <Field label="From"><input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
+        <Field label="To"><input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
       </div>
       <DataTable
         headers={["When", "Actor", "Action", "Entity", "Detail"]}
         rows={rows.map(a => [formatWhen(a.at), a.actor, a.action, a.entity, a.detail])}
-        empty={<EmptyState title="No audit events" hint="Actions in the workspace appear here automatically." />}
+        empty={<EmptyState title="No matching activity" hint="Try clearing filters or wait for workspace actions to appear here." />}
       />
     </section>
   );
@@ -691,14 +1010,16 @@ export function EvidenceView({ setToast }: { setToast: (msg: string) => void }) 
             <figure key={photo.id}>
               {photo.dataUrl ? <img className="photo-img" src={photo.dataUrl} alt={photo.caption} /> : <div className={`photo ${photo.category.toLowerCase().split(" ")[0]}`} />}
               <figcaption>
-                <strong>{photo.caption}</strong>
+                <div className="fig-head">
+                  <strong>{photo.caption}</strong>
+                  {writable && !frozen && (
+                    <IconBtn label={`Delete ${photo.caption}`} tone="danger" onClick={() => {
+                      const err = store.removeRecord("photos", photo.id);
+                      setToast(err ?? "Photo removed");
+                    }}><Trash2 size={16} /></IconBtn>
+                  )}
+                </div>
                 <span>{photo.category} · {photo.takenBy}</span>
-                {writable && !frozen && (
-                  <button className="link-btn danger-link" type="button" onClick={() => {
-                    const err = store.removeRecord("photos", photo.id);
-                    setToast(err ?? "Photo removed");
-                  }}>Remove</button>
-                )}
               </figcaption>
             </figure>
           );
@@ -725,14 +1046,28 @@ export function ResourcesView() {
 
 export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
   const store = useStore();
+  const [tab, setTab] = useState<"overview" | "accounts" | "activity">("accounts");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
   const [pendingDelete, setPendingDelete] = useState<User | null>(null);
-  const [draft, setDraft] = useState({ name: "", email: "", role: "Organization Admin" as RoleName, phone: "", password: "" });
+  const [resetUser, setResetUser] = useState<User | null>(null);
+  const [resetPass, setResetPass] = useState("");
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [draft, setDraft] = useState({ name: "", email: "", role: "Organization Admin" as RoleName, phone: "", password: "", projectIds: [] as string[] });
   const roles = assignableRoles("Super Admin");
-  const admins = store.state.users.filter(u => u.role === "Organization Admin" || u.role === "Super Admin");
+  const logins = lastLoginMap(store.state.auditLogs);
+  const filtered = filterUsers(store.state.users, query, roleFilter, statusFilter);
+  const state = store.state;
+  const highRisk = state.safety.filter(s => s.risk === "High" || s.risk === "Critical" || s.type === "Incident").length;
+  const openNcr = state.quality.filter(q => q.status === "Open").length;
+  const openIssues = state.issues.filter(i => i.status === "Open" || i.status === "Overdue" || i.status === "In progress").length;
+  const pendingJournals = state.journals.filter(j => j.status === "Submitted" || j.status === "Amended").length;
+  const laborHours = state.labor.reduce((sum, r) => sum + r.hours + r.overtime, 0);
+  const recentLogins = state.auditLogs.filter(a => a.action === "Login").slice(0, 6);
 
-  const registerAdmin = () => {
+  const registerAccount = () => {
     const err = store.inviteUser({
       id: uid("user"),
       name: draft.name.trim(),
@@ -741,12 +1076,13 @@ export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
       role: draft.role,
       title: draft.role,
       phone: draft.phone,
-      active: true
+      active: true,
+      projectIds: roleNeedsProjectAllocation(draft.role) ? draft.projectIds : undefined
     });
     setToast(err ?? `${draft.name} registered`);
     if (!err) {
       setOpen(false);
-      setDraft({ name: "", email: "", role: "Organization Admin", phone: "", password: "" });
+      setDraft({ name: "", email: "", role: "Organization Admin", phone: "", password: "", projectIds: [] });
     }
   };
 
@@ -759,7 +1095,8 @@ export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
       title: editing.title || editing.role,
       phone: editing.phone,
       password: editing.password,
-      active: editing.active
+      active: editing.active,
+      projectIds: roleNeedsProjectAllocation(editing.role) ? editing.projectIds ?? [] : editing.projectIds
     });
     setToast(err ?? `${editing.name} updated`);
     if (!err) setEditing(null);
@@ -767,77 +1104,118 @@ export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
 
   return (
     <section className="stack-panels">
-      <div className="metric-grid">
-        <article className="metric good">
-          <span>Workspace users</span>
-          <strong>{store.state.users.length}</strong>
-        </article>
-        <article className="metric">
-          <span>Organization admins</span>
-          <strong>{store.state.users.filter(u => u.role === "Organization Admin" && u.active).length}</strong>
-        </article>
-        <article className="metric">
-          <span>Projects</span>
-          <strong>{store.state.projects.length}</strong>
-        </article>
-        <article className={`metric ${store.online ? "good" : "warn"}`}>
-          <span>{store.online ? "Online" : "Offline"}</span>
-          <strong>{store.saveState}</strong>
-        </article>
+      <div className="admin-tabs" role="tablist" aria-label="Admin sections">
+        <button className={`admin-tab ${tab === "overview" ? "active" : ""}`} type="button" onClick={() => setTab("overview")}>System overview</button>
+        <button className={`admin-tab ${tab === "accounts" ? "active" : ""}`} type="button" onClick={() => setTab("accounts")}>Accounts</button>
+        <button className={`admin-tab ${tab === "activity" ? "active" : ""}`} type="button" onClick={() => setTab("activity")}>Activity log</button>
       </div>
-      <div className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Developer admin panel</h2>
-            <p>Super Admin controls every account on this device and registers Organization Admins. End users do not see this screen.</p>
+      {tab === "overview" && (
+        <>
+          <div className="metric-grid">
+            <article className="metric good"><span>Workspace users</span><strong>{state.users.length}</strong></article>
+            <article className="metric"><span>Active accounts</span><strong>{state.users.filter(u => u.active).length}</strong></article>
+            <article className="metric"><span>Projects / sites</span><strong>{state.projects.length} / {state.sites.length}</strong></article>
+            <article className={`metric ${store.online ? "good" : "warn"}`}><span>{store.online ? "Online" : "Offline"}</span><strong>{store.saveState}</strong></article>
           </div>
-          <button className="primary-btn" type="button" onClick={() => setOpen(true)}><UserPlus size={17} /> Register admin</button>
-        </div>
-        <DataTable
-          headers={["Name", "Email", "Role", "Status", ""]}
-          rows={admins.map(u => [
-            u.name, u.email, u.role, <StatusBadge status={u.active ? "Active" : "On hold"} />,
-            <div className="row-actions" key={u.id}>
-              <button className="link-btn" type="button" onClick={() => setEditing({ ...u })}>Edit</button>
-              {u.id !== store.user?.id && (
-                <button className="link-btn" type="button" onClick={() => {
-                  const err = store.updateUser(u.id, { active: !u.active });
-                  setToast(err ?? (u.active ? `${u.name} deactivated` : `${u.name} activated`));
-                }}>{u.active ? "Deactivate" : "Activate"}</button>
-              )}
-              {u.id !== store.user?.id && (
-                <button className="link-btn danger-link" type="button" onClick={() => setPendingDelete(u)}>Delete</button>
-              )}
+          <div className="panel">
+            <div className="panel-head">
+              <div>
+                <h2>System resources</h2>
+                <p>Live counts across journals, field registers, evidence and plant — Super Admin can inspect the whole workspace from here.</p>
+              </div>
             </div>
-          ])}
-        />
-      </div>
-      <div className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>All users</h2>
-            <p>{store.state.users.length} accounts. Reset demo restores sample project data without signing you out.</p>
+            <div className="resource-snapshot">
+              <article><span>Journals</span><strong>{state.journals.length}</strong><em>{pendingJournals} in review</em></article>
+              <article><span>Open issues</span><strong>{openIssues}</strong><em>{state.issues.length} total</em></article>
+              <article><span>High-risk HSE</span><strong>{highRisk}</strong><em>{state.safety.length} safety records</em></article>
+              <article><span>Open NCRs</span><strong>{openNcr}</strong><em>{state.quality.length} inspections</em></article>
+              <article><span>Labor hours</span><strong>{laborHours}</strong><em>{state.labor.length} crew logs</em></article>
+              <article><span>Equipment</span><strong>{state.equipment.length}</strong><em>{state.equipment.filter(e => e.status === "Breakdown").length} breakdowns</em></article>
+              <article><span>Materials</span><strong>{state.materials.length}</strong><em>{state.materials.reduce((s, m) => s + m.qtyDelivered, 0)} delivered qty</em></article>
+              <article><span>Photos</span><strong>{state.photos.length}</strong><em>{state.visitors.length} visitors</em></article>
+              <article><span>RFIs / instructions</span><strong>{state.instructions.length}</strong><em>{state.zones.length} zones</em></article>
+            </div>
           </div>
-          <button className="secondary-btn" type="button" onClick={() => { store.resetDemo(); setToast("Demo data restored"); }}>Reset demo data</button>
-        </div>
-        <DataTable
-          headers={["Name", "Email", "Role", "Phone", "Status", ""]}
-          rows={store.state.users.map(u => [
-            u.name, u.email, u.role, u.phone || "—", <StatusBadge status={u.active ? "Active" : "On hold"} />,
-            <div className="row-actions" key={u.id}>
-              <button className="link-btn" type="button" onClick={() => setEditing({ ...u })}>Edit</button>
-              {u.id !== store.user?.id && (
-                <button className="link-btn danger-link" type="button" onClick={() => setPendingDelete(u)}>Delete</button>
-              )}
+          <div className="panel">
+            <div className="panel-head">
+              <div>
+                <h2>Recent sign-ins</h2>
+                <p>Taken from the activity log so you can see who is using the system.</p>
+              </div>
             </div>
-          ])}
-        />
-      </div>
+            <DataTable
+              headers={["When", "User", "Detail"]}
+              rows={recentLogins.map(a => [formatWhen(a.at), a.actor, a.detail])}
+              empty={<EmptyState title="No sign-ins yet" hint="Logins appear here automatically." />}
+            />
+          </div>
+        </>
+      )}
+      {tab === "accounts" && (
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Account management</h2>
+              <p>{filtered.length} of {state.users.length} accounts. Create any role, reset passwords, deactivate or remove users.</p>
+            </div>
+            <div className="toolbar compact">
+              <button className="secondary-btn" type="button" onClick={() => {
+                downloadText("accounts.csv", toCsv(
+                  ["Name", "Email", "Role", "Phone", "Status", "Last login"],
+                  filtered.map(u => [u.name, u.email, u.role, u.phone, u.active ? "Active" : "Deactivated", logins.get(u.name) ?? ""])
+                ));
+              }}><FileDown size={16} /> Export</button>
+              <button className="primary-btn" type="button" onClick={() => { setDraft(d => ({ ...d, projectIds: [store.project.id] })); setOpen(true); }}><UserPlus size={17} /> Create account</button>
+            </div>
+          </div>
+          <div className="filter-bar">
+            <Field label="Search"><input className="filter-input" placeholder="Name, email, phone…" value={query} onChange={e => setQuery(e.target.value)} /></Field>
+            <Field label="Role">
+              <BrandSelect
+                value={roleFilter}
+                onChange={setRoleFilter}
+                options={[{ value: "all", label: "All roles" }, { value: "admins", label: "Admins only" }, ...roles.map(r => ({ value: r, label: r }))]}
+              />
+            </Field>
+            <Field label="Status">
+              <BrandSelect
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[{ value: "all", label: "All statuses" }, { value: "active", label: "Active" }, { value: "deactivated", label: "Deactivated" }]}
+              />
+            </Field>
+          </div>
+          <DataTable
+            headers={["Name", "Email", "Role", "Projects", "Phone", "Status", "Last login", ""]}
+            rows={filtered.map(u => [
+              u.name,
+              u.email,
+              u.role,
+              projectAssignmentLabel(u, store.state.projects),
+              u.phone || "—",
+              <StatusBadge status={u.active ? "Active" : "On hold"} />,
+              logins.get(u.name) ? formatWhen(logins.get(u.name) as string) : "Never",
+              <UserActions
+                key={u.id}
+                user={u}
+                setToast={setToast}
+                onEdit={() => setEditing({ ...u })}
+                onDelete={() => setPendingDelete(u)}
+                onReset={() => { setResetUser(u); setResetPass(""); }}
+              />
+            ])}
+            empty={<EmptyState title="No accounts match" hint="Clear search or role/status filters." />}
+          />
+        </div>
+      )}
+      {tab === "activity" && (
+        <AuditLogPanel title="Activity log" hint="Check every login, account change, journal workflow and project edit. Filter by actor, action, entity and date." />
+      )}
       {open && (
-        <Modal title="Register admin" onClose={() => setOpen(false)} footer={
+        <Modal title="Create account" onClose={() => setOpen(false)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setOpen(false)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={registerAdmin}>Create account</button>
+            <button className="primary-btn" type="button" onClick={registerAccount}>Create account</button>
           </>
         }>
           <FormGrid>
@@ -849,7 +1227,10 @@ export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
             <Field label="Phone"><input value={draft.phone} onChange={e => setDraft({ ...draft, phone: e.target.value })} /></Field>
             <Field label="Password"><PasswordInput value={draft.password} onChange={value => setDraft({ ...draft, password: value })} autoComplete="new-password" /></Field>
           </FormGrid>
-          <p className="hint">Organization Admins can then invite site staff. Super Admin is reserved for the developer.</p>
+          {roleNeedsProjectAllocation(draft.role) && (
+            <ProjectAssignmentFields projectIds={draft.projectIds} onChange={projectIds => setDraft({ ...draft, projectIds })} />
+          )}
+          <p className="hint">Super Admin can create Organization Admins and every site role. They sign in on this device with the password you set.</p>
         </Modal>
       )}
       {editing && (
@@ -868,6 +1249,27 @@ export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
             <Field label="Phone"><input value={editing.phone} onChange={e => setEditing({ ...editing, phone: e.target.value })} /></Field>
             <Field label="Password"><PasswordInput value={editing.password} onChange={value => setEditing({ ...editing, password: value })} autoComplete="new-password" /></Field>
           </FormGrid>
+          {roleNeedsProjectAllocation(editing.role) && (
+            <ProjectAssignmentFields
+              projectIds={editing.projectIds ?? []}
+              onChange={projectIds => setEditing({ ...editing, projectIds })}
+            />
+          )}
+        </Modal>
+      )}
+      {resetUser && (
+        <Modal title={`Reset password · ${resetUser.name}`} onClose={() => setResetUser(null)} footer={
+          <>
+            <button className="secondary-btn" type="button" onClick={() => setResetUser(null)}>Cancel</button>
+            <button className="primary-btn" type="button" onClick={() => {
+              const err = store.resetPassword(resetUser.email, resetPass);
+              setToast(err ?? `Password updated for ${resetUser.name}`);
+              if (!err) { setResetUser(null); setResetPass(""); }
+            }}>Save password</button>
+          </>
+        }>
+          <p className="hint">{resetUser.email}{resetUser.active ? "" : " · this account is deactivated, but Super Admin can still set a new password."}</p>
+          <Field label="New password"><PasswordInput value={resetPass} onChange={setResetPass} autoComplete="new-password" /></Field>
         </Modal>
       )}
       {pendingDelete && (
@@ -881,7 +1283,7 @@ export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
             }}>Delete</button>
           </>
         }>
-          <p>Remove {pendingDelete.name} from this workspace?</p>
+          <p>Remove {pendingDelete.name} from this workspace? They will no longer be able to sign in on this device.</p>
         </Modal>
       )}
     </section>

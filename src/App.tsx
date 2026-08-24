@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, Bell, Building2, CalendarDays, Camera, CheckCircle2, ClipboardCheck,
-  FileDown, FileText, HardHat, History, LayoutDashboard, ListChecks, LockKeyhole,
+  AlertTriangle, BarChart3, Bell, Building2, CalendarDays, Camera, CheckCircle2, ClipboardCheck,
+  FileText, HardHat, History, LayoutDashboard, ListChecks, LockKeyhole,
   LogOut, MapPinned, Menu, PackageCheck, Search, Settings, ShieldCheck, UsersRound, Wifi, WifiOff, X
 } from "lucide-react";
 import type { RoleName, View } from "./types";
-import { StoreProvider, canAccessView, homeView, isSuperAdmin, useStore, viewsForRole } from "./store";
+import { StoreProvider, canAccessView, homeView, isSuperAdmin, roleNeedsProjectAllocation, useStore, viewsForRole } from "./store";
 import { RegisterPage } from "./records";
 import { JournalWorkspace } from "./journal";
 import {
@@ -53,7 +53,7 @@ const navGroups: Array<{ label: string; items: Array<{ id: View; label: string; 
     label: "Governance",
     items: [
       { id: "approvals", label: "Approvals", icon: LockKeyhole },
-      { id: "reports", label: "Reports", icon: FileDown },
+      { id: "reports", label: "Statistics", icon: BarChart3 },
       { id: "team", label: "Team & Roles", icon: UsersRound },
       { id: "settings", label: "Settings", icon: Settings },
       { id: "audit", label: "Audit Trail", icon: ListChecks }
@@ -328,7 +328,8 @@ function Shell() {
     setView(next);
     setNavOpen(false);
   };
-  const canJournal = canAccessView(role, "journal");
+  const unassigned = roleNeedsProjectAllocation(role) && store.visibleProjects.length === 0;
+  const canJournal = canAccessView(role, "journal") && !unassigned;
 
   const primaryAction = () => {
     if (view === "journal") {
@@ -350,6 +351,8 @@ function Shell() {
             <div><strong>Site Journal</strong><span>{store.state.organization.name}</span><em className="side-role">{role}</em></div>
             <button className="icon-btn sidebar-close" type="button" onClick={() => setNavOpen(false)} aria-label="Close menu"><X size={18} /></button>
           </div>
+          {!isSuperAdmin(role) && store.visibleProjects.length > 0 && (
+          <>
           <div className="side-select">
             <span>Project</span>
             <BrandSelect
@@ -357,7 +360,7 @@ function Shell() {
               ariaLabel="Project"
               value={store.project.id}
               onChange={store.setViewProject}
-              options={store.state.projects.map(p => ({ value: p.id, label: p.name }))}
+              options={store.visibleProjects.map(p => ({ value: p.id, label: p.name }))}
             />
           </div>
           <div className="side-select">
@@ -370,6 +373,8 @@ function Shell() {
               options={store.state.sites.filter(s => s.projectId === store.project.id).map(s => ({ value: s.id, label: s.name }))}
             />
           </div>
+          </>
+          )}
         </div>
         <nav className="nav-list">
           {groups.map(group => (
@@ -426,6 +431,13 @@ function Shell() {
             )}
           </div>
         </header>
+        {unassigned ? (
+          <section className="panel">
+            <h2>No project allocated</h2>
+            <p>Your Organization Admin assigns Site Supervisors and Foremen to projects. You will see journals and usage records after you are allocated.</p>
+          </section>
+        ) : (
+          <>
         {view === "admin" && <AdminPanel setToast={setToast} />}
         {view === "dashboard" && <Dashboard />}
         {view === "projects" && <ProjectsView setToast={setToast} />}
@@ -445,6 +457,8 @@ function Shell() {
         {view === "team" && <TeamView setToast={setToast} />}
         {view === "settings" && <SettingsView setToast={setToast} />}
         {view === "audit" && <AuditView />}
+          </>
+        )}
         <PrintReport />
       </main>
       {navOpen && <button className="nav-scrim" type="button" aria-label="Close menu" onClick={() => setNavOpen(false)} />}

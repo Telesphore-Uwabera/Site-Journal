@@ -2,6 +2,33 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { Eye, EyeOff } from "lucide-react";
 
+export function IconBtn({
+  label,
+  onClick,
+  tone = "neutral",
+  disabled,
+  children
+}: {
+  label: string;
+  onClick: () => void;
+  tone?: "neutral" | "danger" | "warn" | "success";
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      className={`icon-action ${tone}`}
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function PasswordInput({
   value,
   onChange,
@@ -251,7 +278,7 @@ export function DataTable({
     <div className="table-wrap">
       <table>
         <thead>
-          <tr>{headers.map(h => <th key={h}>{h}</th>)}</tr>
+          <tr>{headers.map((h, i) => <th key={i}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, i) => (
@@ -260,6 +287,130 @@ export function DataTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+export type ChartSlice = { label: string; value: number; color?: string };
+
+const PALETTE = ["#19766f", "#f3b04d", "#132225", "#c65a21", "#3aa89d", "#b93232", "#a97911", "#5b7c8a", "#6b8f71", "#7a5ea8"];
+
+export function colorize(slices: ChartSlice[]): Array<Required<ChartSlice>> {
+  return slices
+    .filter(item => item.value > 0)
+    .map((item, i) => ({ label: item.label, value: item.value, color: item.color ?? PALETTE[i % PALETTE.length] }));
+}
+
+function polar(cx: number, cy: number, r: number, deg: number) {
+  const rad = ((deg - 90) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
+function ChartLegend({ slices }: { slices: Array<Required<ChartSlice>> }) {
+  return (
+    <ul className="chart-legend">
+      {slices.map(item => (
+        <li key={item.label}>
+          <i style={{ background: item.color }} />
+          <b>{item.label}</b>
+          <span>{item.value}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function PieChart({ title, slices }: { title: string; slices: ChartSlice[] }) {
+  const data = colorize(slices);
+  const total = data.reduce((sum, item) => sum + item.value, 0);
+  const cx = 80;
+  const cy = 80;
+  const r = 64;
+  const ir = 38;
+  let angle = 0;
+  const paths = data.map(item => {
+    const start = angle;
+    const sweep = total ? (item.value / total) * 360 : 0;
+    angle += sweep;
+    const end = start + sweep;
+    if (sweep >= 359.99) {
+      return { ...item, d: `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.01} ${cy - r} L ${cx - 0.01} ${cy - ir} A ${ir} ${ir} 0 1 0 ${cx} ${cy - ir} Z` };
+    }
+    const p0 = polar(cx, cy, r, start);
+    const p1 = polar(cx, cy, r, end);
+    const i1 = polar(cx, cy, ir, end);
+    const i0 = polar(cx, cy, ir, start);
+    const large = sweep > 180 ? 1 : 0;
+    return {
+      ...item,
+      d: `M ${p0.x} ${p0.y} A ${r} ${r} 0 ${large} 1 ${p1.x} ${p1.y} L ${i1.x} ${i1.y} A ${ir} ${ir} 0 ${large} 0 ${i0.x} ${i0.y} Z`
+    };
+  });
+  return (
+    <figure className="chart-card">
+      <figcaption>
+        <strong>{title}</strong>
+        <span>{total} total</span>
+      </figcaption>
+      {total === 0 ? <p className="hint">No data yet</p> : (
+        <div className="chart-pie-wrap">
+          <svg viewBox="0 0 160 160" role="img" aria-label={title}>
+            {paths.map(item => <path key={item.label} d={item.d} fill={item.color} />)}
+          </svg>
+          <ChartLegend slices={data} />
+        </div>
+      )}
+    </figure>
+  );
+}
+
+export function BarChart({
+  title,
+  slices,
+  horizontal
+}: {
+  title: string;
+  slices: ChartSlice[];
+  horizontal?: boolean;
+}) {
+  const data = colorize(slices);
+  const total = data.reduce((sum, item) => sum + item.value, 0);
+  const max = Math.max(...data.map(item => item.value), 1);
+  return (
+    <figure className="chart-card">
+      <figcaption>
+        <strong>{title}</strong>
+        <span>{total} total</span>
+      </figcaption>
+      {total === 0 ? <p className="hint">No data yet</p> : horizontal ? (
+        <div className="bar-h-list">
+          {data.map(item => (
+            <div className="bar-h-row" key={item.label}>
+              <span title={item.label}>{item.label}</span>
+              <div className="bar-h-track"><i style={{ width: `${(item.value / max) * 100}%`, background: item.color }} /></div>
+              <b>{item.value}</b>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <svg className="bar-v-svg" viewBox="0 0 400 220" role="img" aria-label={title}>
+          {data.map((item, i) => {
+            const count = data.length;
+            const bw = (400 - 24) / count;
+            const bh = (item.value / max) * 150;
+            const x = 12 + i * bw;
+            const y = 168 - bh;
+            const label = item.label.length > 10 ? `${item.label.slice(0, 9)}…` : item.label;
+            return (
+              <g key={item.label}>
+                <rect x={x + 6} y={y} width={Math.max(10, bw - 12)} height={bh} rx="6" fill={item.color} />
+                <text x={x + bw / 2} y={y - 6} textAnchor="middle" className="chart-val">{item.value}</text>
+                <text x={x + bw / 2} y={192} textAnchor="middle" className="chart-tick">{label}</text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </figure>
   );
 }
 
