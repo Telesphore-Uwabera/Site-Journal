@@ -305,16 +305,19 @@ function polar(cx: number, cy: number, r: number, deg: number) {
   return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
 }
 
-function ChartLegend({ slices }: { slices: Array<Required<ChartSlice>> }) {
+function ChartLegend({ slices, total }: { slices: Array<Required<ChartSlice>>; total: number }) {
   return (
     <ul className="chart-legend">
-      {slices.map(item => (
-        <li key={item.label}>
-          <i style={{ background: item.color }} />
-          <b>{item.label}</b>
-          <span>{item.value}</span>
-        </li>
-      ))}
+      {slices.map(item => {
+        const pct = total ? Math.round((item.value / total) * 100) : 0;
+        return (
+          <li key={item.label}>
+            <i style={{ background: item.color }} />
+            <b>{item.label}</b>
+            <span>{item.value} &nbsp;<strong style={{ color: item.color }}>{pct}%</strong></span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -356,7 +359,7 @@ export function PieChart({ title, slices }: { title: string; slices: ChartSlice[
           <svg viewBox="0 0 160 160" role="img" aria-label={title}>
             {paths.map(item => <path key={item.label} d={item.d} fill={item.color} />)}
           </svg>
-          <ChartLegend slices={data} />
+          <ChartLegend slices={data} total={total} />
         </div>
       )}
     </figure>
@@ -383,28 +386,33 @@ export function BarChart({
       </figcaption>
       {total === 0 ? <p className="hint">No data yet</p> : horizontal ? (
         <div className="bar-h-list">
-          {data.map(item => (
-            <div className="bar-h-row" key={item.label}>
-              <span title={item.label}>{item.label}</span>
-              <div className="bar-h-track"><i style={{ width: `${(item.value / max) * 100}%`, background: item.color }} /></div>
-              <b>{item.value}</b>
-            </div>
-          ))}
+          {data.map(item => {
+            const pct = total ? Math.round((item.value / total) * 100) : 0;
+            return (
+              <div className="bar-h-row" key={item.label}>
+                <span title={item.label}>{item.label}</span>
+                <div className="bar-h-track"><i style={{ width: `${(item.value / max) * 100}%`, background: item.color }} /></div>
+                <b>{item.value} <small style={{ color: item.color, fontWeight: 700 }}>{pct}%</small></b>
+              </div>
+            );
+          })}
         </div>
       ) : (
-        <svg className="bar-v-svg" viewBox="0 0 400 220" role="img" aria-label={title}>
+        <svg className="bar-v-svg" viewBox="0 0 400 230" role="img" aria-label={title}>
           {data.map((item, i) => {
             const count = data.length;
             const bw = (400 - 24) / count;
             const bh = (item.value / max) * 150;
             const x = 12 + i * bw;
             const y = 168 - bh;
+            const pct = total ? Math.round((item.value / total) * 100) : 0;
             const label = item.label.length > 10 ? `${item.label.slice(0, 9)}…` : item.label;
             return (
               <g key={item.label}>
                 <rect x={x + 6} y={y} width={Math.max(10, bw - 12)} height={bh} rx="6" fill={item.color} />
-                <text x={x + bw / 2} y={y - 6} textAnchor="middle" className="chart-val">{item.value}</text>
-                <text x={x + bw / 2} y={192} textAnchor="middle" className="chart-tick">{label}</text>
+                <text x={x + bw / 2} y={y - 14} textAnchor="middle" className="chart-val">{item.value}</text>
+                <text x={x + bw / 2} y={y - 3} textAnchor="middle" className="chart-tick" style={{ fill: item.color, fontWeight: 700 }}>{pct}%</text>
+                <text x={x + bw / 2} y={196} textAnchor="middle" className="chart-tick">{label}</text>
               </g>
             );
           })}

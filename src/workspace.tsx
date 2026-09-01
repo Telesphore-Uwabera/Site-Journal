@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowRight, BarChart3, Building2, CalendarDays, Camera, CheckCircle2, ClipboardCheck,
   Eye, FileDown, FileText, HardHat, History, KeyRound, LayoutDashboard, ListChecks, LockKeyhole, Mail,
@@ -6,7 +6,7 @@ import {
   UserPlus, UserX, UsersRound
 } from "lucide-react";
 import type { Project, RoleName, Site, User } from "./types";
-import { canApproveRole, canAssignRole, canEditRole, canManageProjects, canManageTeam, assignableRoles, compressImage, downloadText, formatDate, formatWhen, isAssignedToProject, isSuperAdmin, journalEditable, projectAssignmentLabel, roleCatalog, roleNeedsProjectAllocation, toCsv, uid, useStore } from "./store";
+import { canApproveRole, canAssignRole, canEditRole, canManageProjects, canManageTeam, assignableRoles, compressImage, downloadText, downloadXlsx, formatDate, formatWhen, isAssignedToProject, isSuperAdmin, journalEditable, projectAssignmentLabel, roleCatalog, roleNeedsProjectAllocation, toCsv, uid, useStore } from "./store";
 import { CrudPanel } from "./records";
 import { BarChart, DataTable, EmptyState, Field, FormGrid, IconBtn, Modal, PieChart, StatusBadge, BrandSelect, PasswordInput, type ChartSlice } from "./ui";
 
@@ -1107,6 +1107,9 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
   const [projectFilter, setProjectFilter] = useState(platform ? "all" : pid);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const statsRef = useRef<HTMLDivElement>(null);
+
   const stats = useMemo(() => {
     const projectOk = (projectId: string) => {
       if (!platform) return projectId === pid;
@@ -1115,11 +1118,14 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
     const journals = state.journals.filter(j => projectOk(j.projectId) && inDateRange(j.date, from, to));
     const journalIds = new Set(journals.map(j => j.id));
     const dated = (journalId: string) => journalIds.has(journalId);
-    const issues = state.issues.filter(r => projectOk(r.projectId) && dated(r.journalId));
-    const safety = state.safety.filter(r => projectOk(r.projectId) && dated(r.journalId));
-    const quality = state.quality.filter(r => projectOk(r.projectId) && dated(r.journalId));
-    const labor = state.labor.filter(r => projectOk(r.projectId) && dated(r.journalId));
-    const journalOrder = ["Draft", "Submitted", "Returned", "Amended", "Approved", "Locked", "Voided"];
+    const issues    = state.issues.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const safety    = state.safety.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const quality   = state.quality.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const labor     = state.labor.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const equipment = state.equipment.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const materials = state.materials.filter(r => projectOk(r.projectId) && dated(r.journalId));
+    const activities= state.activities.filter(r => projectOk(r.projectId) && dated(r.journalId));
+
     const statusColor: Record<string, string> = {
       Draft: "#5b7c8a", Submitted: "#236094", Returned: "#c65a21", Amended: "#a97911",
       Approved: "#19704f", Locked: "#132225", Voided: "#b93232",
@@ -1128,119 +1134,210 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
       Pass: "#19766f", Conditional: "#f3b04d", Fail: "#b93232"
     };
     const paint = (rows: ChartSlice[]) => rows.map(row => ({ ...row, color: statusColor[row.label] ?? row.color }));
+    const journalOrder = ["Draft","Submitted","Returned","Amended","Approved","Locked","Voided"];
+
+    const totalWorkers    = labor.reduce((s, r) => s + r.workers, 0);
+    const totalHours      = labor.reduce((s, r) => s + r.hours + r.overtime, 0);
+    const totalLostHours  = issues.reduce((s, r) => s + r.lostHours, 0);
+    const openIssues      = issues.filter(i => ["Open","Overdue","In progress"].includes(i.status)).length;
+    const pending         = journals.filter(j => ["Submitted","Amended"].includes(j.status)).length;
+    const approvedJournals= journals.filter(j => j.status === "Approved" || j.status === "Locked").length;
+    const approvalRate    = journals.length ? Math.round((approvedJournals / journals.length) * 100) : 0;
+    const deliveryRate    = materials.length
+      ? Math.round((materials.reduce((s,r) => s + r.qtyAccepted, 0) / Math.max(1, materials.reduce((s,r) => s + r.qtyDelivered, 0))) * 100)
+      : 0;
+    const equipUtil       = equipment.length
+      ? Math.round((equipment.reduce((s,r) => s + r.operatingHours, 0) / Math.max(1, equipment.reduce((s,r) => s + r.operatingHours + r.idleHours, 0))) * 100)
+      : 0;
+
     return {
-      journals,
-      issues,
-      safety,
-      quality,
-      labor,
+      journals, issues, safety, quality, labor, equipment, materials, activities,
+      totalWorkers, totalHours: Math.round(totalHours), totalLostHours: Math.round(totalLostHours * 10) / 10,
+      openIssues, pending, approvalRate, deliveryRate, equipUtil,
       users: tally(state.users, u => u.role),
       accounts: [
-        { label: "Active", value: state.users.filter(u => u.active).length, color: "#19766f" },
+        { label: "Active",      value: state.users.filter(u => u.active).length,  color: "#19766f" },
         { label: "Deactivated", value: state.users.filter(u => !u.active).length, color: "#b93232" }
       ],
-      projects: paint(tally(state.projects, p => p.status)),
+      projects:    paint(tally(state.projects, p => p.status)),
       journalBars: paint(journalOrder.map(label => ({ label, value: journals.filter(j => j.status === label).length }))),
-      issueBars: tally(issues, i => i.category).slice(0, 8),
-      lostHours: sumBy(issues, i => i.category, i => i.lostHours).slice(0, 8),
-      safetyPie: paint(tally(safety, s => s.risk)),
-      qualityPie: paint(tally(quality, q => q.result)),
-      laborBars: sumBy(labor, l => l.trade || l.company || "Unspecified", l => l.workers).slice(0, 8)
+      issueBars:   tally(issues, i => i.category).slice(0, 8),
+      lostHours:   sumBy(issues, i => i.category, i => i.lostHours).slice(0, 8),
+      safetyPie:   paint(tally(safety, s => s.risk)),
+      qualityPie:  paint(tally(quality, q => q.result)),
+      laborBars:   sumBy(labor, l => l.trade || l.company || "Unspecified", l => l.workers).slice(0, 8),
+      activityBars:tally(activities, a => a.status).slice(0, 6),
+      materialBars:sumBy(materials, m => m.name.slice(0,20), m => m.qtyDelivered).slice(0, 8)
     };
   }, [platform, pid, state, projectFilter, from, to]);
 
-  const reports: Array<[string, string, () => void]> = [
-    ...(!platform ? [["Daily site journal", "Print the current journal as a PDF-ready report", () => window.print()] as [string, string, () => void]] : []),
-    ["Users directory", "CSV of accounts, roles and status", () => {
-      downloadText("users.csv", toCsv(
-        ["Name", "Email", "Role", "Phone", "Status"],
-        state.users.map(u => [u.name, u.email, u.role, u.phone, u.active ? "Active" : "Deactivated"])
-      ));
+  // ── PDF export ──────────────────────────────────────────────
+  const exportPdf = async () => {
+    if (!statsRef.current) return;
+    setPdfBusy(true);
+    try {
+      const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
+        import("jspdf"),
+        import("html2canvas")
+      ]);
+      const canvas = await html2canvas(statsRef.current, { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
+      const imgData = canvas.toDataURL("image/png");
+      const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const ratio = canvas.width / canvas.height;
+      const imgW = pageW - 20;
+      const imgH = imgW / ratio;
+      const projectName = platform ? "All Projects" : store.project.name;
+      pdf.setFontSize(14);
+      pdf.text(`Site Journal — Statistics Report`, 10, 12);
+      pdf.setFontSize(10);
+      pdf.text(`${projectName} · Generated ${new Date().toLocaleDateString("en-GB")}`, 10, 18);
+      let y = 22;
+      let remaining = imgH;
+      while (remaining > 0) {
+        const sliceH = Math.min(remaining, pageH - y - 10);
+        const sy = (imgH - remaining) / imgH * canvas.height;
+        const sh = sliceH / imgH * canvas.height;
+        const sliceCanvas = document.createElement("canvas");
+        sliceCanvas.width = canvas.width;
+        sliceCanvas.height = sh;
+        const ctx = sliceCanvas.getContext("2d")!;
+        ctx.drawImage(canvas, 0, sy, canvas.width, sh, 0, 0, canvas.width, sh);
+        pdf.addImage(sliceCanvas.toDataURL("image/png"), "PNG", 10, y, imgW, sliceH);
+        remaining -= sliceH;
+        if (remaining > 0) { pdf.addPage(); y = 10; }
+      }
+      pdf.save(`site-journal-stats-${new Date().toISOString().slice(0,10)}.pdf`);
+      setToast("PDF downloaded");
+    } catch {
+      setToast("PDF export failed");
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  // ── Excel exports ────────────────────────────────────────────
+  const xlsxReports: Array<[string, string, () => Promise<void>]> = [
+    ["Full project report", "All data in one workbook", async () => {
+      await downloadXlsx(`site-journal-full-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Journals":   stats.journals.map(j => ({ Number: j.number, Date: j.date, Status: j.status, "Prepared by": j.preparedBy, "Approved by": j.approvedBy || "—", Shift: j.shift })),
+        "Labor":      stats.labor.map(r => { const j = state.journals.find(x => x.id === r.journalId); return { Date: j?.date ?? "", Trade: r.trade, Company: r.company, Workers: r.workers, Hours: r.hours, Overtime: r.overtime, Area: r.workArea }; }),
+        "Equipment":  stats.equipment.map(r => ({ Name: r.name, Asset: r.assetId, Status: r.status, "Operating hrs": r.operatingHours, "Idle hrs": r.idleHours, "Downtime hrs": r.downtime, Reason: r.downtimeReason })),
+        "Materials":  stats.materials.map(r => ({ Material: r.name, DN: r.deliveryNote, Supplier: r.supplier, Delivered: r.qtyDelivered, Accepted: r.qtyAccepted, Rejected: r.qtyRejected, Used: r.qtyUsed, Unit: r.unit })),
+        "Safety":     stats.safety.map(r => ({ Type: r.type, Title: r.title, Risk: r.risk, Location: r.location, Status: r.status, Owner: r.owner, "Due date": r.dueDate })),
+        "Quality":    stats.quality.map(r => ({ Type: r.type, Reference: r.reference, Result: r.result, Inspector: r.inspector, NCR: r.ncr, Status: r.status })),
+        "Issues":     stats.issues.map(r => ({ "No.": r.number, Title: r.title, Category: r.category, "Lost hrs": r.lostHours, Owner: r.owner, Status: r.status, "Due date": r.dueDate })),
+        "Activities": stats.activities.map(r => ({ Name: r.name, "Work package": r.workPackage, Location: r.location, Qty: r.quantity, Unit: r.unit, Planned: r.planned, Status: r.status })),
+      });
     }],
-    ["Labor report", "CSV of workforce hours", () => {
-      downloadText(`labor.csv`, toCsv(
-        ["Date", "Trade", "Company", "Workers", "Hours", "OT", "Area"],
-        stats.labor.map(r => {
-          const j = state.journals.find(x => x.id === r.journalId);
-          return [j?.date ?? "", r.trade, r.company, r.workers, r.hours, r.overtime, r.workArea];
-        })
-      ));
+    ["Journals", "Workflow status and approvals", async () => {
+      await downloadXlsx(`journals-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Journals": stats.journals.map(j => ({ Number: j.number, Date: j.date, Status: j.status, "Prepared by": j.preparedBy, "Approved by": j.approvedBy || "—", Shift: j.shift, Summary: j.summary }))
+      });
     }],
-    ["Equipment utilization", "CSV of plant hours and downtime", () => {
-      const rows = platform ? state.equipment : state.equipment.filter(r => r.projectId === pid);
-      downloadText(`equipment.csv`, toCsv(
-        ["Equipment", "Asset", "Status", "Operating", "Idle", "Downtime", "Reason"],
-        rows.map(r => [r.name, r.assetId, r.status, r.operatingHours, r.idleHours, r.downtime, r.downtimeReason])
-      ));
+    ["Labor", "Workforce hours by trade", async () => {
+      await downloadXlsx(`labor-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Labor": stats.labor.map(r => { const j = state.journals.find(x => x.id === r.journalId); return { Date: j?.date ?? "", Trade: r.trade, Company: r.company, Workers: r.workers, Supervisors: r.supervisors, Hours: r.hours, Overtime: r.overtime, Shift: r.shift, Area: r.workArea }; })
+      });
     }],
-    ["Material deliveries", "CSV of receipts, rejections and usage", () => {
-      const rows = platform ? state.materials : state.materials.filter(r => r.projectId === pid);
-      downloadText(`materials.csv`, toCsv(
-        ["Material", "DN", "Supplier", "Delivered", "Accepted", "Rejected", "Used"],
-        rows.map(r => [r.name, r.deliveryNote, r.supplier, r.qtyDelivered, r.qtyAccepted, r.qtyRejected, r.qtyUsed])
-      ));
+    ["Equipment", "Plant hours and downtime", async () => {
+      await downloadXlsx(`equipment-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Equipment": stats.equipment.map(r => ({ Name: r.name, Asset: r.assetId, Operator: r.operator, Status: r.status, "Operating hrs": r.operatingHours, "Idle hrs": r.idleHours, "Downtime hrs": r.downtime, Reason: r.downtimeReason, Fuel: r.fuel }))
+      });
     }],
-    ["Safety register", "CSV of toolbox talks, observations and incidents", () => {
-      downloadText(`safety.csv`, toCsv(
-        ["Type", "Title", "Risk", "Location", "Status", "Owner"],
-        stats.safety.map(r => [r.type, r.title, r.risk, r.location, r.status, r.owner])
-      ));
+    ["Materials", "Deliveries, rejections and usage", async () => {
+      await downloadXlsx(`materials-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Materials": stats.materials.map(r => ({ Material: r.name, Spec: r.specification, DN: r.deliveryNote, Supplier: r.supplier, Vehicle: r.vehicle, Delivered: r.qtyDelivered, Accepted: r.qtyAccepted, Rejected: r.qtyRejected, Unit: r.unit, "Reject reason": r.rejectReason, Used: r.qtyUsed, Remaining: r.remaining }))
+      });
     }],
-    ["Quality / NCR", "CSV of inspections and defects", () => {
-      downloadText(`quality.csv`, toCsv(
-        ["Type", "Ref", "Result", "Inspector", "NCR", "Status"],
-        stats.quality.map(r => [r.type, r.reference, r.result, r.inspector, r.ncr, r.status])
-      ));
+    ["Safety register", "Toolbox talks, observations and incidents", async () => {
+      await downloadXlsx(`safety-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Safety": stats.safety.map(r => ({ Type: r.type, Title: r.title, Risk: r.risk, Location: r.location, People: r.people, Action: r.action, Owner: r.owner, "Due date": r.dueDate, Status: r.status }))
+      });
     }],
-    ["Issue & delay register", "CSV of delays and actions", () => {
-      downloadText(`issues.csv`, toCsv(
-        ["No.", "Title", "Category", "Lost hours", "Owner", "Status"],
-        stats.issues.map(r => [r.number, r.title, r.category, r.lostHours, r.owner, r.status])
-      ));
+    ["Quality / NCR", "Inspections and defects", async () => {
+      await downloadXlsx(`quality-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Quality": stats.quality.map(r => ({ Type: r.type, Reference: r.reference, Location: r.location, Inspector: r.inspector, Result: r.result, Drawing: r.drawing, Comments: r.comments, NCR: r.ncr, Action: r.action, Status: r.status }))
+      });
     }],
-    ["Journals", "CSV of journal workflow status", () => {
-      downloadText(`journals.csv`, toCsv(
-        ["Number", "Date", "Status", "Prepared by", "Approved by"],
-        stats.journals.map(j => [j.number, j.date, j.status, j.preparedBy, j.approvedBy || "—"])
-      ));
+    ["Issues & delays", "Lost hours and actions", async () => {
+      await downloadXlsx(`issues-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Issues": stats.issues.map(r => ({ "No.": r.number, Category: r.category, Title: r.title, Location: r.location, Cause: r.cause, Responsible: r.responsible, "Lost hrs": r.lostHours, Impact: r.impact, Action: r.action, Owner: r.owner, "Due date": r.dueDate, Status: r.status }))
+      });
     }],
-    ["Audit trail", "CSV of immutable activity history", () => {
-      downloadText(`audit.csv`, toCsv(
-        ["When", "Actor", "Action", "Entity", "Detail"],
-        state.auditLogs.map(r => [r.at, r.actor, r.action, r.entity, r.detail])
-      ));
-    }]
+    ["Users directory", "Accounts, roles and status", async () => {
+      await downloadXlsx(`users-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Users": state.users.map(u => ({ Name: u.name, Email: u.email, Role: u.role, Phone: u.phone, Status: u.active ? "Active" : "Deactivated" }))
+      });
+    }],
+    ["Audit trail", "Immutable activity history", async () => {
+      await downloadXlsx(`audit-${new Date().toISOString().slice(0,10)}.xlsx`, {
+        "Audit": state.auditLogs.map(r => ({ When: r.at, Actor: r.actor, Action: r.action, Entity: r.entity, Detail: r.detail }))
+      });
+    }],
   ];
 
-  const openIssues = stats.issues.filter(i => i.status === "Open" || i.status === "Overdue" || i.status === "In progress").length;
-  const pending = stats.journals.filter(j => j.status === "Submitted" || j.status === "Amended").length;
+  const openIssues = stats.openIssues;
+  const pending    = stats.pending;
 
   return (
     <section className="stack-panels">
+
+      {/* ── KPI metrics ───────────────────────────────── */}
       <div className="metric-grid">
         <article className="metric good">
-          <span>{platform ? "Workspace users" : "Project journals"}</span>
+          <span>{platform ? "Workspace users" : "Journals"}</span>
           <strong>{platform ? state.users.length : stats.journals.length}</strong>
+          <em>{platform ? `${state.users.filter(u => u.active).length} active` : `${stats.approvalRate}% approval rate`}</em>
         </article>
         <article className="metric">
-          <span>Projects</span>
-          <strong>{state.projects.length}</strong>
+          <span>Workers on site</span>
+          <strong>{stats.totalWorkers.toLocaleString()}</strong>
+          <em>{stats.totalHours.toLocaleString()} total hours</em>
         </article>
         <article className={`metric ${pending ? "warn" : "good"}`}>
-          <span>Journals in review</span>
+          <span>Awaiting review</span>
           <strong>{pending}</strong>
+          <em>{stats.journals.length} journals total</em>
         </article>
         <article className={`metric ${openIssues ? "danger" : "good"}`}>
           <span>Open issues</span>
           <strong>{openIssues}</strong>
+          <em>{stats.totalLostHours}h lost</em>
+        </article>
+        <article className={`metric ${stats.deliveryRate < 90 ? "warn" : "good"}`}>
+          <span>Material acceptance</span>
+          <strong>{stats.deliveryRate}%</strong>
+          <em>{stats.materials.length} deliveries</em>
+        </article>
+        <article className={`metric ${stats.equipUtil < 60 ? "warn" : "good"}`}>
+          <span>Equipment utilisation</span>
+          <strong>{stats.equipUtil}%</strong>
+          <em>{stats.equipment.length} plant records</em>
+        </article>
+        <article className="metric good">
+          <span>Safety records</span>
+          <strong>{stats.safety.length}</strong>
+          <em>{stats.safety.filter(s => s.risk === "High" || s.risk === "Critical").length} high/critical risk</em>
+        </article>
+        <article className="metric good">
+          <span>Quality checks</span>
+          <strong>{stats.quality.length}</strong>
+          <em>{stats.quality.filter(q => q.result === "Pass").length} passed</em>
         </article>
       </div>
+
+      {/* ── Charts ────────────────────────────────────── */}
       <div className="panel">
         <div className="panel-head">
           <div>
             <h2>Statistics</h2>
-            <p>{platform ? "Workspace-wide charts. Filter by project and journal date." : `Live charts for ${store.project.name}.`}</p>
+            <p>{platform ? "Workspace-wide charts. Filter by project and date range." : `Live charts for ${store.project.name}.`}</p>
           </div>
+          <button className="secondary-btn" type="button" onClick={exportPdf} disabled={pdfBusy}>
+            <FileDown size={16} /> {pdfBusy ? "Generating PDF…" : "Download PDF"}
+          </button>
         </div>
         <div className="filter-bar">
           {platform && (
@@ -1255,37 +1352,62 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
           <Field label="From"><input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
           <Field label="To"><input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
         </div>
-        <div className="chart-grid">
-          <PieChart title="Accounts" slices={stats.accounts} />
-          <PieChart title="Projects by status" slices={stats.projects} />
-          <BarChart title="Users by role" slices={stats.users} horizontal />
-          <BarChart title="Journals by status" slices={stats.journalBars} />
-          <PieChart title="HSE risk mix" slices={stats.safetyPie} />
-          <PieChart title="Quality results" slices={stats.qualityPie} />
-          <BarChart title="Issues by category" slices={stats.issueBars} horizontal />
-          <BarChart title="Lost hours by delay cause" slices={stats.lostHours} horizontal />
-        </div>
-        <div className="chart-grid single-chart">
-          <BarChart title="Crew on site by trade" slices={stats.laborBars} horizontal />
+        <div ref={statsRef}>
+          <div className="chart-grid">
+            <PieChart title="Accounts" slices={stats.accounts} />
+            <PieChart title="Projects by status" slices={stats.projects} />
+            <BarChart title="Users by role" slices={stats.users} horizontal />
+            <BarChart title="Journals by status" slices={stats.journalBars} />
+            <PieChart title="HSE risk mix" slices={stats.safetyPie} />
+            <PieChart title="Quality results" slices={stats.qualityPie} />
+            <BarChart title="Issues by category" slices={stats.issueBars} horizontal />
+            <BarChart title="Lost hours by delay cause" slices={stats.lostHours} horizontal />
+          </div>
+          <div className="chart-grid" style={{ marginTop: 14 }}>
+            <BarChart title="Crew on site by trade" slices={stats.laborBars} horizontal />
+            <BarChart title="Activity status" slices={stats.activityBars} horizontal />
+          </div>
+          <div className="chart-grid single-chart">
+            <BarChart title="Top materials by qty delivered" slices={stats.materialBars} horizontal />
+          </div>
         </div>
       </div>
+
+      {/* ── Excel exports ─────────────────────────────── */}
       <div className="panel">
         <div className="panel-head">
           <div>
-            <h2>Exports</h2>
-            <p>Download CSV {platform ? "for the whole workspace" : `for ${store.project.name}`}.</p>
+            <h2>Excel &amp; CSV Exports</h2>
+            <p>Download data as Excel workbooks (.xlsx). All exports respect the date filter above.</p>
           </div>
         </div>
         <div className="report-grid">
-          {reports.map(([name, hint, run]) => (
+          {xlsxReports.map(([name, hint, run]) => (
             <article className="report-card" key={name}>
               <div>
                 <strong>{name}</strong>
                 <p>{hint}</p>
               </div>
-              <button className="secondary-btn" type="button" onClick={async () => { run(); setToast(`${name} exported`); }}><FileDown size={16} /> Export</button>
+              <button className="secondary-btn" type="button" onClick={async () => {
+                try { await run(); setToast(`${name} downloaded`); }
+                catch { setToast("Export failed"); }
+              }}>
+                <FileDown size={16} /> Excel
+              </button>
             </article>
           ))}
+          {/* Daily journal print-to-PDF (non-platform only) */}
+          {!platform && (
+            <article className="report-card">
+              <div>
+                <strong>Daily site journal</strong>
+                <p>Print the current journal as a PDF-ready report</p>
+              </div>
+              <button className="secondary-btn" type="button" onClick={() => window.print()}>
+                <FileText size={16} /> Print / PDF
+              </button>
+            </article>
+          )}
         </div>
       </div>
     </section>

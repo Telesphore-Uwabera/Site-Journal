@@ -854,6 +854,22 @@ export function downloadText(filename: string, content: string, mime = "text/csv
   URL.revokeObjectURL(url);
 }
 
+export async function downloadXlsx(filename: string, sheets: Record<string, Array<Record<string, string | number | boolean>>>) {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  for (const [name, rows] of Object.entries(sheets)) {
+    if (!rows.length) continue;
+    const ws = XLSX.utils.json_to_sheet(rows);
+    // Auto-size columns based on content width
+    const cols = Object.keys(rows[0]).map(key => ({
+      wch: Math.max(key.length, ...rows.map(r => String(r[key] ?? "").length), 10)
+    }));
+    ws["!cols"] = cols;
+    XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+  }
+  XLSX.writeFile(wb, filename);
+}
+
 export function toCsv(headers: string[], rows: Array<Array<string | number | boolean>>) {
   const esc = (v: string | number | boolean) => `"${String(v).replaceAll('"', '""')}"`;
   return [headers, ...rows].map(row => row.map(esc).join(",")).join("\n");
