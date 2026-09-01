@@ -20,6 +20,26 @@ export interface FieldDef {
   span?: "full";
 }
 
+export const WORK_PACKAGES = [
+  "Substructure & Foundations",
+  "Superstructure & Concrete",
+  "Masonry & Brickwork",
+  "Structural Steel",
+  "Roofing & Waterproofing",
+  "MEP - Electrical",
+  "MEP - Plumbing & Drainage",
+  "MEP - HVAC",
+  "Plastering & Drywall",
+  "Tiling & Floor Finishes",
+  "Doors & Windows",
+  "Painting & Decoration",
+  "External Works & Paving",
+  "Earthworks & Excavation",
+  "Demolition & Site Clearance",
+  "Preliminaries & Safety",
+  "General / Other"
+];
+
 export const ISSUE_CATEGORIES = [
   "Weather", "Material shortage", "Late delivery", "Equipment breakdown", "Labor shortage",
   "Design information", "Client/consultant instruction", "Inspection/approval delay",
@@ -30,7 +50,7 @@ export function blankRecord(kind: RecordKind, ctx: Ctx, actor: string): AnyRec {
   const base = { id: uid(kind.slice(0, 3)), ...ctx };
   switch (kind) {
     case "activities":
-      return { ...base, name: "", workPackage: "", location: "", description: "", startTime: "08:00", endTime: "17:00", quantity: 0, unit: "m³", planned: 0, crew: "", owner: actor, status: "In progress", notes: "" };
+      return { ...base, name: "", workPackage: "Superstructure & Concrete", location: "", description: "", startTime: "08:00", endTime: "17:00", quantity: 0, unit: "m³", planned: 0, crew: "", owner: actor, status: "In progress", notes: "" };
     case "labor":
       return { ...base, company: "", trade: "", workers: 0, supervisors: 0, hours: 8, overtime: 0, shift: "Day", workArea: "", activity: "", notes: "" };
     case "equipment":
@@ -54,19 +74,19 @@ export function blankRecord(kind: RecordKind, ctx: Ctx, actor: string): AnyRec {
 
 export const fieldsByKind: Record<RecordKind, FieldDef[]> = {
   activities: [
-    { name: "name", label: "Activity", type: "text" },
-    { name: "workPackage", label: "Work package", type: "text" },
+    { name: "name", label: "Activity / Task name", type: "text" },
+    { name: "workPackage", label: "Work package", type: "select", options: WORK_PACKAGES },
     { name: "location", label: "Location / zone", type: "text" },
-    { name: "owner", label: "Responsible", type: "text" },
-    { name: "startTime", label: "Start", type: "time" },
-    { name: "endTime", label: "End", type: "time" },
-    { name: "quantity", label: "Quantity", type: "number" },
-    { name: "unit", label: "Unit", type: "text" },
-    { name: "planned", label: "Planned quantity", type: "number" },
-    { name: "crew", label: "Crew", type: "text" },
-    { name: "status", label: "Status", type: "select", options: ["Completed", "In progress", "Delayed"] },
-    { name: "description", label: "Description", type: "textarea", span: "full" },
-    { name: "notes", label: "Notes", type: "textarea", span: "full" }
+    { name: "owner", label: "Responsible person / lead", type: "text" },
+    { name: "startTime", label: "Start time", type: "time" },
+    { name: "endTime", label: "End time", type: "time" },
+    { name: "quantity", label: "Output quantity", type: "number" },
+    { name: "planned", label: "Planned target qty", type: "number" },
+    { name: "unit", label: "Unit of measurement", type: "text" },
+    { name: "crew", label: "Crew / Subcontractor", type: "text" },
+    { name: "status", label: "Status", type: "select", options: ["Completed", "In progress", "Delayed", "On hold", "Not started"] },
+    { name: "description", label: "Detailed task description", type: "textarea", span: "full" },
+    { name: "notes", label: "Site remarks & delays", type: "textarea", span: "full" }
   ],
   labor: [
     { name: "company", label: "Company / contractor", type: "text" },
@@ -200,7 +220,23 @@ export function rowCells(kind: RecordKind, rec: AnyRec): ReactNode[] {
     case "activities": {
       const a = rec as Activity;
       const pct = a.planned ? Math.round((a.quantity / a.planned) * 100) : 0;
-      return [a.name, a.workPackage, a.location, `${a.quantity} ${a.unit} (${pct}%)`, a.owner, <StatusBadge status={a.status} />];
+      const variance = a.planned ? a.quantity - a.planned : 0;
+      const varianceLabel = a.planned ? (variance >= 0 ? `+${variance}` : `${variance}`) : "";
+      return [
+        <div><strong>{a.name}</strong>{a.description && <div className="cell-sub">{a.description}</div>}</div>,
+        <span className="pkg-chip">{a.workPackage || "General"}</span>,
+        a.location || "—",
+        <div>
+          <b>{a.quantity} {a.unit}</b>
+          {a.planned > 0 && (
+            <span className={`var-pill ${variance >= 0 ? "var-good" : "var-lag"}`}>
+              {pct}% ({varianceLabel})
+            </span>
+          )}
+        </div>,
+        a.owner || a.crew || "—",
+        <StatusBadge status={a.status} />
+      ];
     }
     case "labor": {
       const a = rec as LaborRecord;
@@ -338,9 +374,9 @@ export function CrudPanel({
     return records.filter(r => JSON.stringify(r).toLowerCase().includes(q));
   }, [records, query]);
 
-  const openNew = () => {
+  const openNew = async () => {
     if (!writable) return;
-    const target = journalOpen ? store.journal : store.ensureTodayJournal();
+    const target = journalOpen ? store.journal : await store.ensureTodayJournal();
     if (locked && !journalEditable(target.status)) return;
     setFormError("");
     setEditing(blankRecord(kind, {
@@ -350,22 +386,22 @@ export function CrudPanel({
     }, actor));
   };
 
-  const save = () => {
+  const save = async () => {
     if (!editing) return;
     const missing = missingRequired(kind, editing);
     if (missing) { setFormError(missing); return; }
     const exists = (store.state[kind] as AnyRec[]).some(r => r.id === editing.id);
     const err = exists
-      ? store.updateRecord(kind, editing.id, editing)
-      : store.addRecord(kind, editing as never);
+      ? await store.updateRecord(kind, editing.id, editing)
+      : await store.addRecord(kind, editing as never);
     if (err) { setFormError(err); return; }
     setEditing(null);
     setFormError("");
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!pendingDelete) return;
-    const err = store.removeRecord(kind, pendingDelete.id);
+    const err = await store.removeRecord(kind, pendingDelete.id);
     if (!err) setPendingDelete(null);
     else setFormError(err);
   };
@@ -376,7 +412,7 @@ export function CrudPanel({
         <h2>{title}</h2>
         <div className="toolbar compact">
           <input className="filter-input" placeholder="Filter…" value={query} onChange={e => setQuery(e.target.value)} />
-          <button className="secondary-btn" type="button" onClick={openNew} disabled={!canAdd}><Plus size={16} /> {addLabel ?? "Add record"}</button>
+          <button className="secondary-btn" type="button" onClick={() => void openNew()} disabled={!canAdd}><Plus size={16} /> {addLabel ?? "Add record"}</button>
         </div>
       </div>
       <DataTable
@@ -388,7 +424,7 @@ export function CrudPanel({
             <IconBtn label="Delete record" tone="danger" disabled={rowLocked(rec.journalId)} onClick={() => { setFormError(""); setPendingDelete(rec); }}><Trash2 size={16} /></IconBtn>
           </div>
         ])}
-        empty={<EmptyState title="No records yet" hint={!canAdd ? (writable ? "This journal is locked. Open today's draft or create an amendment." : "Your role is read-only.") : "Add the first record for this day."} action={canAdd ? <button className="secondary-btn" type="button" onClick={openNew}><Plus size={16} /> Add record</button> : undefined} />}
+        empty={<EmptyState title="No records yet" hint={!canAdd ? (writable ? "This journal is locked. Open today's draft or create an amendment." : "Your role is read-only.") : "Add the first record for this day."} action={canAdd ? <button className="secondary-btn" type="button" onClick={() => void openNew()}><Plus size={16} /> Add record</button> : undefined} />}
       />
       {editing && (
         <Modal
@@ -425,18 +461,78 @@ export function RegisterPage({
   description: string;
 }) {
   const store = useStore();
+  const [selectedPkg, setSelectedPkg] = useState<string>("all");
+  const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const records = (store.state[kind] as AnyRec[]).filter(r => r.projectId === store.project.id);
   const draftReady = journalEditable(store.journal.status);
+
+  // Activities specific summaries
+  const activities = (kind === "activities" ? records as Activity[] : []);
+  const totalCompleted = activities.filter(a => a.status === "Completed").length;
+  const totalInProgress = activities.filter(a => a.status === "In progress").length;
+  const totalDelayed = activities.filter(a => a.status === "Delayed").length;
+  const totalPlannedQty = activities.reduce((sum, a) => sum + (a.planned || 0), 0);
+  const totalActualQty = activities.reduce((sum, a) => sum + (a.quantity || 0), 0);
+  const overallOutputPct = totalPlannedQty > 0 ? Math.round((totalActualQty / totalPlannedQty) * 100) : 0;
+
+  const filteredRecords = useMemo(() => {
+    if (kind !== "activities") return records;
+    return (records as Activity[]).filter(a => {
+      if (selectedPkg !== "all" && a.workPackage !== selectedPkg) return false;
+      if (selectedStatus !== "all" && a.status !== selectedStatus) return false;
+      return true;
+    });
+  }, [records, kind, selectedPkg, selectedStatus]);
+
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
           <h2>{title}</h2>
-          <p>{description} Showing {records.length} records for {store.project.name}. New rows attach to today's draft journal.</p>
+          <p>{description} Showing {filteredRecords.length} records for {store.project.name}. New rows attach to today's draft journal.</p>
         </div>
       </div>
-      <CrudPanel kind={kind} title={title} records={records} locked={false} />
-      {!draftReady && <p className="hint">{store.journal.number} is {store.journal.status}. Adding a record will open today's draft journal automatically.</p>}
+
+      {kind === "activities" && (
+        <>
+          {/* Activities Progress Metrics */}
+          <div className="proj-stats-row" style={{ marginBottom: 14 }}>
+            <div className="proj-stat"><strong>{activities.length}</strong><span>Total Tasks</span></div>
+            <div className="proj-stat"><strong>{totalCompleted}</strong><span>Completed</span></div>
+            <div className="proj-stat"><strong>{totalInProgress}</strong><span>In Progress</span></div>
+            <div className="proj-stat"><strong>{totalDelayed}</strong><span>Delayed / On Hold</span></div>
+            <div className="proj-stat"><strong>{overallOutputPct}%</strong><span>Target Output Rate</span></div>
+          </div>
+
+          {/* Work Package & Status Filters */}
+          <div className="filter-bar" style={{ marginBottom: 14 }}>
+            <Field label="Work Package">
+              <BrandSelect
+                value={selectedPkg}
+                onChange={setSelectedPkg}
+                options={[{ value: "all", label: "All Work Packages" }, ...WORK_PACKAGES.map(wp => ({ value: wp, label: wp }))]}
+              />
+            </Field>
+            <Field label="Task Status">
+              <BrandSelect
+                value={selectedStatus}
+                onChange={setSelectedStatus}
+                options={[
+                  { value: "all", label: "All Statuses" },
+                  { value: "Completed", label: "Completed" },
+                  { value: "In progress", label: "In progress" },
+                  { value: "Delayed", label: "Delayed" },
+                  { value: "On hold", label: "On hold" },
+                  { value: "Not started", label: "Not started" }
+                ]}
+              />
+            </Field>
+          </div>
+        </>
+      )}
+
+      <CrudPanel kind={kind} title={title} records={filteredRecords} locked={false} />
+      {!draftReady && <p className="hint" style={{ marginTop: 12 }}>{store.journal.number} is {store.journal.status}. Adding a record will open today's draft journal automatically.</p>}
     </section>
   );
 }

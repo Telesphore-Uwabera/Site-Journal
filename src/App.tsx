@@ -1,24 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Bell, Building2, CalendarDays, Camera, CheckCircle2, ClipboardCheck,
-  FileText, HardHat, History, LayoutDashboard, ListChecks, LockKeyhole,
-  LogOut, MapPinned, Menu, PackageCheck, Search, Settings, ShieldCheck, UsersRound, Wifi, WifiOff, X
+  AlertTriangle, ArrowLeft, BarChart3, Bell, Building2, CalendarDays, Camera, CheckCircle2, ClipboardCheck,
+  Eye, FileText, HardHat, HeartPulse, History, KeyRound, LayoutDashboard, ListChecks, LockKeyhole,
+  LogOut, Mail, MapPinned, Menu, PackageCheck, Phone, Search, Settings, ShieldCheck, UserCog, UsersRound, Wifi, WifiOff, X
 } from "lucide-react";
 import type { RoleName, View } from "./types";
 import { StoreProvider, canAccessView, homeView, isSuperAdmin, roleNeedsProjectAllocation, useStore, viewsForRole } from "./store";
+import { roleToSlug } from "./permissions";
+import { AdminPanel, ForcePasswordScreen, type OperatorPage } from "./admin";
 import { RegisterPage } from "./records";
 import { JournalWorkspace } from "./journal";
 import {
-  AdminPanel, ApprovalsView, AuditView, Dashboard, EvidenceView, ProjectsView, ReportsView,
+  ApprovalsView, AuditView, Dashboard, EvidenceView, ProjectsView, ReportsView,
   ResourcesView, SettingsView, TeamView
 } from "./workspace";
 import { Modal, BrandMark, BrandSelect, PasswordInput, useOutside } from "./ui";
 
+const operatorViews: OperatorPage[] = ["health", "admins", "security", "workspace", "support", "activity"];
+
 const navGroups: Array<{ label: string; items: Array<{ id: View; label: string; icon: typeof LayoutDashboard }> }> = [
   {
-    label: "Developer",
+    label: "Operator",
     items: [
-      { id: "admin", label: "Admin Panel", icon: ShieldCheck }
+      { id: "health", label: "Health", icon: HeartPulse },
+      { id: "admins", label: "Company admins", icon: UserCog },
+      { id: "security", label: "Security", icon: LockKeyhole },
+      { id: "workspace", label: "Workspace", icon: Settings },
+      { id: "support", label: "Support inspect", icon: Eye },
+      { id: "activity", label: "Activity", icon: ListChecks }
     ]
   },
   {
@@ -65,79 +74,226 @@ const nav = navGroups.flatMap(group => group.items);
 
 function AuthScreen() {
   const store = useStore();
-  const [mode, setMode] = useState<"login" | "forgot">("login");
+  const [mode, setMode] = useState<"login" | "forgot" | "reset">(() => {
+    if (typeof window !== "undefined" && window.location.hash.includes("reset-password")) return "reset";
+    return "login";
+  });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
+  const [resetToken, setResetToken] = useState(() => {
+    if (typeof window !== "undefined") {
+      const match = window.location.href.match(/token=([a-zA-Z0-9_-]+)/);
+      return match ? match[1] : "";
+    }
+    return "";
+  });
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [success, setSuccess] = useState("");
+  const [generatedLink, setGeneratedLink] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const submit = () => {
+  const submitLogin = async () => {
     setError("");
-    if (mode === "login") {
-      const err = store.login(email, password);
-      setError(err ?? "");
+    setSuccess("");
+    setBusy(true);
+    const err = await store.login(email, password);
+    setBusy(false);
+    setError(err ?? "");
+  };
+
+  const submitForgot = async () => {
+    setError("");
+    setSuccess("");
+    setGeneratedLink("");
+    if (!email.trim() || !email.includes("@")) {
+      setError("Please enter a valid email address.");
       return;
     }
-    if (password !== confirm) {
+    setBusy(true);
+    const res = await store.forgotPassword(email.trim());
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.message);
+    } else {
+      setSuccess(res.message);
+      if (res.token) {
+        setResetToken(res.token);
+        setGeneratedLink(res.resetLink || `/#reset-password?token=${res.token}`);
+      }
+    }
+  };
+
+  const submitReset = async () => {
+    setError("");
+    setSuccess("");
+    if (!resetToken.trim()) {
+      setError("Reset token is required.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
-    const err = store.resetPassword(email, password);
+    setBusy(true);
+    const err = await store.resetPasswordWithToken(resetToken.trim(), newPassword);
+    setBusy(false);
     if (err) {
       setError(err);
-      return;
+    } else {
+      setSuccess("Your password has been successfully reset! You can now sign in.");
+      setPassword(newPassword);
+      setTimeout(() => {
+        setMode("login");
+        setError("");
+      }, 1800);
     }
-    setNotice("Password updated. Sign in with your new password.");
-    setMode("login");
-    setPassword("");
-    setConfirm("");
   };
 
   return (
     <main className="auth-screen">
       <section className="auth-visual">
-        <div className="brand auth-brand"><BrandMark /><div><strong>Site Journal</strong><span>Record work. Prove progress. Control approvals.</span></div></div>
+        <div className="brand auth-brand">
+          <BrandMark />
+          <div>
+            <strong>Site Journal</strong>
+            <span>Record work. Prove progress. Control approvals.</span>
+          </div>
+        </div>
         <div className="auth-copy">
           <p className="eyebrow">Digital construction diary</p>
           <h1>One auditable record for every project day.</h1>
           <div className="auth-grid">
             <span><ShieldCheck size={17} />Roles, workflow and audit</span>
             <span><Camera size={17} />Timestamped evidence</span>
-            <span><Wifi size={17} />Offline-first drafts</span>
+            <span><Wifi size={17} />Shared server record</span>
             <span><FileText size={17} />PDF / CSV reports</span>
           </div>
         </div>
       </section>
+
       <section className="auth-panel">
-        {mode === "login" ? (
-          <form onSubmit={e => { e.preventDefault(); submit(); }}>
+        {mode === "login" && (
+          <form onSubmit={e => { e.preventDefault(); void submitLogin(); }}>
             <h2>Welcome back</h2>
             <p>Sign in with your workspace account.</p>
-            {notice && <p className="form-success">{notice}</p>}
             <label>Email<input value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" /></label>
             <label>Password<PasswordInput value={password} onChange={setPassword} autoComplete="current-password" /></label>
             {error && <p className="form-error">{error}</p>}
-            <button className="primary-btn wide-btn" type="submit">
-              <LockKeyhole size={18} /> Login to workspace
+            {success && <p className="form-success">{success}</p>}
+            <button className="primary-btn wide-btn" type="submit" disabled={busy}>
+              <LockKeyhole size={18} /> {busy ? "Signing in\u2026" : "Login to workspace"}
             </button>
-            <button className="link-btn auth-forgot" type="button" onClick={() => { setMode("forgot"); setError(""); setNotice(""); setPassword(""); setConfirm(""); }}>Forgot password?</button>
+            <div className="auth-options-row">
+              <button
+                type="button"
+                className="link-btn auth-forgot-link"
+                onClick={() => { setMode("forgot"); setError(""); setSuccess(""); }}
+              >
+                Forgot your password?
+              </button>
+            </div>
           </form>
-        ) : (
-          <form onSubmit={e => { e.preventDefault(); submit(); }}>
-            <h2>Reset password</h2>
-            <p>If this email is registered on this device, you can set a new password here.</p>
-            <label>Email<input value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" /></label>
-            <label>New password<PasswordInput value={password} onChange={setPassword} autoComplete="new-password" /></label>
-            <label>Confirm password<PasswordInput value={confirm} onChange={setConfirm} autoComplete="new-password" /></label>
-            {error && <p className="form-error">{error}</p>}
-            <button className="primary-btn wide-btn" type="submit">
-              <LockKeyhole size={18} /> Save new password
+        )}
+
+        {mode === "forgot" && (
+          <form onSubmit={e => { e.preventDefault(); void submitForgot(); }}>
+            <button
+              type="button"
+              className="link-btn back-btn"
+              onClick={() => { setMode("login"); setError(""); setSuccess(""); }}
+            >
+              <ArrowLeft size={16} /> Back to sign in
             </button>
-            <button className="link-btn auth-forgot" type="button" onClick={() => { setMode("login"); setError(""); setPassword(""); setConfirm(""); }}>Back to login</button>
+            <h2>Reset your password</h2>
+            <p>Enter your account email. We will send you a secure link to reset your password yourself without waiting for an administrator.</p>
+            <label>Account Email<input type="email" placeholder="name@company.com" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label>
+            {error && <p className="form-error">{error}</p>}
+            {success && (
+              <div className="auth-success-box">
+                <CheckCircle2 size={20} className="success-icon" />
+                <div>
+                  <strong>{success}</strong>
+                  {generatedLink && (
+                    <div className="auth-reset-callout">
+                      <p>Direct reset link ready:</p>
+                      <button
+                        type="button"
+                        className="primary-btn compact-btn"
+                        onClick={() => { setMode("reset"); setError(""); }}
+                      >
+                        <KeyRound size={14} /> Open Password Reset Form
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {!success && (
+              <button className="primary-btn wide-btn" type="submit" disabled={busy}>
+                <Mail size={18} /> {busy ? "Generating reset link\u2026" : "Send password reset link"}
+              </button>
+            )}
+          </form>
+        )}
+
+        {mode === "reset" && (
+          <form onSubmit={e => { e.preventDefault(); void submitReset(); }}>
+            <button
+              type="button"
+              className="link-btn back-btn"
+              onClick={() => { setMode("login"); setError(""); setSuccess(""); }}
+            >
+              <ArrowLeft size={16} /> Back to sign in
+            </button>
+            <h2>Set new password</h2>
+            <p>Choose a secure new password of at least 8 characters for your workspace account.</p>
+            <label>Reset Token / Code<input placeholder="Paste token if not prefilled" value={resetToken} onChange={e => setResetToken(e.target.value)} /></label>
+            <label>New Password<PasswordInput value={newPassword} onChange={setNewPassword} autoComplete="new-password" /></label>
+            <label>Confirm Password<PasswordInput value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" /></label>
+            {error && <p className="form-error">{error}</p>}
+            {success && <p className="form-success">{success}</p>}
+            <button className="primary-btn wide-btn" type="submit" disabled={busy}>
+              <KeyRound size={18} /> {busy ? "Updating password\u2026" : "Save new password & sign in"}
+            </button>
           </form>
         )}
       </section>
+
+      <footer className="auth-footer">
+        <div className="auth-footer-inner">
+          <div className="auth-footer-contact">
+            <a href="mailto:info@teletechrwanda.com" className="auth-footer-link">
+              <Mail size={14} /> info@teletechrwanda.com
+            </a>
+            <span className="auth-footer-divider">|</span>
+            <a href="tel:+250785043355" className="auth-footer-link">
+              <Phone size={14} /> +250 785 043 355
+            </a>
+            <span className="auth-footer-divider">|</span>
+            <a href="https://wa.me/250785043355" className="auth-footer-link auth-footer-wa" target="_blank" rel="noopener noreferrer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+              </svg>
+              WhatsApp
+            </a>
+          </div>
+          <div className="auth-footer-right">
+            <a href="#privacy" className="auth-footer-legal-link">Privacy Policy</a>
+            <span className="auth-footer-sep">·</span>
+            <a href="#terms" className="auth-footer-legal-link">Terms &amp; Conditions</a>
+            <span className="auth-footer-sep">·</span>
+            <a href="#cookies" className="auth-footer-legal-link">Cookie Policy</a>
+            <span className="auth-footer-sep auth-footer-sep--wide">|</span>
+            <span className="auth-footer-copy">&copy; {new Date().getFullYear()} TeleTech Solutions Ltd</span>
+          </div>
+        </div>
+      </footer>
     </main>
   );
 }
@@ -225,9 +381,19 @@ function UserMenu({ onNavigate }: { onNavigate: (view: View) => void }) {
             <strong>{store.user?.name}</strong>
             <span>{store.user?.email}</span>
           </div>
-          {canAccessView(role, "admin") && (
-            <button className="menu-row" type="button" onClick={() => { onNavigate("admin"); setOpen(false); }}>
-              <ShieldCheck size={16} /> Admin Panel
+          {canAccessView(role, "health") && (
+            <button className="menu-row" type="button" onClick={() => { onNavigate("health"); setOpen(false); }}>
+              <HeartPulse size={16} /> Health
+            </button>
+          )}
+          {canAccessView(role, "security") && (
+            <button className="menu-row" type="button" onClick={() => { onNavigate("security"); setOpen(false); }}>
+              <LockKeyhole size={16} /> Security
+            </button>
+          )}
+          {canAccessView(role, "workspace") && (
+            <button className="menu-row" type="button" onClick={() => { onNavigate("workspace"); setOpen(false); }}>
+              <Settings size={16} /> Workspace
             </button>
           )}
           {canAccessView(role, "settings") && (
@@ -240,7 +406,7 @@ function UserMenu({ onNavigate }: { onNavigate: (view: View) => void }) {
               <UsersRound size={16} /> Team & roles
             </button>
           )}
-          <button className="menu-row" type="button" onClick={() => { store.logout(); setOpen(false); }}>
+          <button className="menu-row" type="button" onClick={() => { void store.logout(); setOpen(false); }}>
             <LogOut size={16} /> Sign out
           </button>
         </div>
@@ -282,11 +448,42 @@ function formatPrint(iso: string) {
 function Shell() {
   const store = useStore();
   const role = store.user?.role ?? "Worker";
+  const roleSlug = roleToSlug(role);
   const groups = allowedNav(role);
-  const [view, setView] = useState<View>(() => homeView(role));
+
+  // ── Role-based & Hash URL routing (e.g. /project-manager/#dashboard, /site-supervisor/#journal, /role/#dashboard) ──
+  const parseCurrentView = (): View => {
+    const hash = window.location.hash.replace("#", "") as View;
+    const allowed = navGroups.flatMap(g => g.items).map(i => i.id);
+    if (hash && allowed.includes(hash) && canAccessView(role, hash)) return hash;
+    return homeView(role);
+  };
+
+  const [view, setView] = useState<View>(parseCurrentView);
   const [toast, setToast] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+
+  // Sync role & view → full URL path and hash
+  useEffect(() => {
+    const targetPath = `/${roleSlug}/#${view}`;
+    const currentFull = (window.location.pathname + window.location.hash).replace(/\/+/g, "/");
+    if (currentFull !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+  }, [view, roleSlug]);
+
+  // Sync URL changes (back/forward or hash change) → view
+  useEffect(() => {
+    const onPop = () => setView(parseCurrentView());
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onPop);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role]);
 
   useEffect(() => {
     if (!canAccessView(role, view)) setView(homeView(role));
@@ -302,13 +499,13 @@ function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearchOpen(true);
+        if (!isSuperAdmin(role)) setSearchOpen(true);
       }
       if (e.key === "Escape") setNavOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [role]);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 761px)");
@@ -333,49 +530,63 @@ function Shell() {
 
   const primaryAction = () => {
     if (view === "journal") {
-      const err = store.submitJournal();
-      setToast(err ?? "Journal submitted for review");
+      void store.submitJournal().then(err => setToast(err ?? "Journal submitted for review"));
       return;
     }
-    store.ensureTodayJournal();
-    setView("journal");
-    setToast("Today's journal opened");
+    void store.ensureTodayJournal().then(() => {
+      setView("journal");
+      setToast("Today's journal opened");
+    }).catch(() => setToast("Could not open today's journal"));
   };
 
   return (
     <div className={`app-shell ${navOpen ? "nav-open" : ""}`}>
       <aside className="sidebar" aria-label="Primary navigation">
-        <div className="sidebar-top">
+
+        {/* ── Brand ─────────────────────────────── */}
+        <div className="sidebar-brand">
           <div className="brand">
             <BrandMark />
-            <div><strong>Site Journal</strong><span>{store.state.organization.name}</span><em className="side-role">{role}</em></div>
-            <button className="icon-btn sidebar-close" type="button" onClick={() => setNavOpen(false)} aria-label="Close menu"><X size={18} /></button>
+            <div>
+              <strong>Site Journal</strong>
+              <span>{store.state.organization.name}</span>
+            </div>
           </div>
-          {!isSuperAdmin(role) && store.visibleProjects.length > 0 && (
-          <>
-          <div className="side-select">
-            <span>Project</span>
-            <BrandSelect
-              tone="sidebar"
-              ariaLabel="Project"
-              value={store.project.id}
-              onChange={store.setViewProject}
-              options={store.visibleProjects.map(p => ({ value: p.id, label: p.name }))}
-            />
-          </div>
-          <div className="side-select">
-            <span>Site</span>
-            <BrandSelect
-              tone="sidebar"
-              ariaLabel="Site"
-              value={store.site.id}
-              onChange={store.setViewSite}
-              options={store.state.sites.filter(s => s.projectId === store.project.id).map(s => ({ value: s.id, label: s.name }))}
-            />
-          </div>
-          </>
-          )}
+          <button className="icon-btn sidebar-close" type="button" onClick={() => setNavOpen(false)} aria-label="Close menu"><X size={18} /></button>
         </div>
+
+        {/* ── Role badge ─────────────────────────── */}
+        <div className="sidebar-role-badge">
+          <em>{role}</em>
+        </div>
+
+        {/* ── Context selectors ─────────────────── */}
+        {!isSuperAdmin(role) && store.visibleProjects.length > 0 && (
+          <div className="sidebar-context">
+            <div className="side-select">
+              <span>Project</span>
+              <BrandSelect
+                tone="sidebar"
+                ariaLabel="Project"
+                value={store.project.id}
+                onChange={store.setViewProject}
+                options={store.visibleProjects.map(p => ({ value: p.id, label: p.name }))}
+              />
+            </div>
+            <div className="side-select">
+              <span>Site</span>
+              <BrandSelect
+                tone="sidebar"
+                ariaLabel="Site"
+                value={store.site.id}
+                onChange={store.setViewSite}
+                options={store.state.sites.filter(s => s.projectId === store.project.id).map(s => ({ value: s.id, label: s.name }))}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ── Navigation ────────────────────────── */}
         <nav className="nav-list">
           {groups.map(group => (
             <div className="nav-group" key={group.label}>
@@ -383,23 +594,25 @@ function Shell() {
               {group.items.map(item => {
                 const Icon = item.icon;
                 return (
-                  <button className={`nav-item ${view === item.id ? "active" : ""}`} key={item.id} onClick={() => go(item.id)} type="button">
-                    <Icon size={18} /><span>{item.label}</span>
+                  <button className={`nav-item ${view === item.id ? "active" : ""}`} key={item.id} onClick={() => go(item.id)} type="button" aria-current={view === item.id ? "page" : undefined}>
+                    <Icon size={17} /><span>{item.label}</span>
                   </button>
                 );
               })}
             </div>
           ))}
         </nav>
+
+        {/* ── Sync status (Super Admin only) ──── */}
         {isSuperAdmin(role) && (
-        <div className={`sync-panel ${store.online ? "online" : "offline"}`} role="status">
-          {store.online ? <Wifi size={18} /> : <WifiOff size={18} />}
-          <div>
-            <strong>{store.online ? "Online" : "Offline field capture"}</strong>
-            <span>{store.saveState}</span>
+          <div className={`sync-panel ${store.online ? "online" : "offline"}`} role="status">
+            {store.online ? <Wifi size={16} /> : <WifiOff size={16} />}
+            <div>
+              <strong>{store.online ? "Online" : "Offline"}</strong>
+              <span>{store.saveState}</span>
+            </div>
+            <i className="sync-dot" aria-hidden="true" />
           </div>
-          <i className="sync-dot" aria-hidden="true" />
-        </div>
         )}
       </aside>
       <main className="main">
@@ -407,18 +620,25 @@ function Shell() {
           <div className="topbar-left">
             <button className="icon-btn menu-btn" type="button" aria-label="Open menu" onClick={() => setNavOpen(true)}><Menu size={18} /></button>
             <div>
-              <p className="eyebrow">{store.project.name} / {store.site.name}</p>
+              <p className="eyebrow">
+                {isSuperAdmin(role)
+                  ? store.state.organization.name
+                  : <span className="breadcrumb"><span>{store.state.organization.name}</span><span className="bc-sep">›</span><span>{store.project.name}</span><span className="bc-sep">›</span><span>{store.site.name}</span></span>
+                }
+              </p>
               <h1>{title}</h1>
             </div>
           </div>
           <div className="top-actions">
+            {!isSuperAdmin(role) && (
             <button className="search-box" type="button" aria-label="Search records" onClick={() => setSearchOpen(true)}>
               <Search size={18} />
               <span>Search records</span>
               <kbd>Ctrl K</kbd>
             </button>
+            )}
             <div className="top-tools">
-              <NotifyMenu onNavigate={go} />
+              {!isSuperAdmin(role) && <NotifyMenu onNavigate={go} />}
               <UserMenu onNavigate={go} />
             </div>
             {canJournal && (
@@ -438,8 +658,8 @@ function Shell() {
           </section>
         ) : (
           <>
-        {view === "admin" && <AdminPanel setToast={setToast} />}
-        {view === "dashboard" && <Dashboard />}
+        {operatorViews.includes(view as OperatorPage) && <AdminPanel setToast={setToast} page={view as OperatorPage} />}
+        {view === "dashboard" && <Dashboard onNavigate={go} />}
         {view === "projects" && <ProjectsView setToast={setToast} />}
         {view === "journal" && <JournalWorkspace mode="journal" setToast={setToast} openJournal={() => go("journal")} />}
         {view === "history" && <JournalWorkspace mode="history" setToast={setToast} openJournal={() => go("journal")} />}
@@ -459,7 +679,7 @@ function Shell() {
         {view === "audit" && <AuditView />}
           </>
         )}
-        <PrintReport />
+        {!isSuperAdmin(role) && <PrintReport />}
       </main>
       {navOpen && <button className="nav-scrim" type="button" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
       {searchOpen && <SearchOverlay onClose={() => setSearchOpen(false)} onNavigate={go} />}
@@ -470,7 +690,18 @@ function Shell() {
 
 function Root() {
   const store = useStore();
+  if (!store.ready) {
+    return (
+      <main className="auth-screen">
+        <section className="auth-panel">
+          <h2>Connecting</h2>
+          <p>Opening the Site Journal workspace…</p>
+        </section>
+      </main>
+    );
+  }
   if (!store.user) return <AuthScreen />;
+  if (store.user.mustChangePassword) return <ForcePasswordScreen />;
   return <Shell />;
 }
 

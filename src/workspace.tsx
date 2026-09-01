@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Building2, Camera, CheckCircle2, Eye, FileDown, KeyRound, Mail, MapPinned, Pencil,
-  Plus, RotateCcw, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, UsersRound
+  AlertTriangle, ArrowRight, BarChart3, Building2, CalendarDays, Camera, CheckCircle2, ClipboardCheck,
+  Eye, FileDown, FileText, HardHat, History, KeyRound, LayoutDashboard, ListChecks, LockKeyhole, Mail,
+  MapPinned, PackageCheck, Pencil, Plus, RotateCcw, ShieldCheck, Trash2, TrendingUp, UserCheck, UserCog,
+  UserPlus, UserX, UsersRound
 } from "lucide-react";
-import type { AuditEvent, Project, RoleName, Site, User } from "./types";
-import { canApproveRole, canEditRole, canManageProjects, canManageTeam, assignableRoles, compressImage, downloadText, formatDate, formatWhen, isAssignedToProject, isSuperAdmin, journalEditable, projectAssignmentLabel, roleNeedsProjectAllocation, toCsv, uid, useStore } from "./store";
+import type { Project, RoleName, Site, User } from "./types";
+import { canApproveRole, canAssignRole, canEditRole, canManageProjects, canManageTeam, assignableRoles, compressImage, downloadText, formatDate, formatWhen, isAssignedToProject, isSuperAdmin, journalEditable, projectAssignmentLabel, roleCatalog, roleNeedsProjectAllocation, toCsv, uid, useStore } from "./store";
 import { CrudPanel } from "./records";
 import { BarChart, DataTable, EmptyState, Field, FormGrid, IconBtn, Modal, PieChart, StatusBadge, BrandSelect, PasswordInput, type ChartSlice } from "./ui";
 
@@ -23,6 +25,7 @@ function UserActions({
 }) {
   const store = useStore();
   const self = user.id === store.user?.id;
+  if (user.role === "Super Admin" && !isSuperAdmin(store.user?.role ?? "Worker") && !self) return null;
   return (
     <div className="row-actions">
       <IconBtn label={`Edit ${user.name}`} onClick={onEdit}><Pencil size={16} /></IconBtn>
@@ -33,8 +36,8 @@ function UserActions({
         <IconBtn
           label={user.active ? `Deactivate ${user.name}` : `Activate ${user.name}`}
           tone={user.active ? "warn" : "success"}
-          onClick={() => {
-            const err = store.updateUser(user.id, { active: !user.active });
+          onClick={async () => {
+            const err = await store.updateUser(user.id, { active: !user.active });
             setToast(err ?? (user.active ? `${user.name} deactivated` : `${user.name} activated`));
           }}
         >
@@ -48,14 +51,6 @@ function UserActions({
   );
 }
 
-function lastLoginMap(logs: AuditEvent[]) {
-  const map = new Map<string, string>();
-  for (const event of logs) {
-    if (event.action === "Login" && event.entity === "Session" && !map.has(event.actor)) map.set(event.actor, event.at);
-  }
-  return map;
-}
-
 function inDateRange(iso: string, from: string, to: string) {
   const day = iso.slice(0, 10);
   if (from && day < from) return false;
@@ -63,7 +58,7 @@ function inDateRange(iso: string, from: string, to: string) {
   return true;
 }
 
-function filterUsers(users: User[], q: string, role: string, status: string) {
+export function filterUsers(users: User[], q: string, role: string, status: string) {
   const query = q.trim().toLowerCase();
   return users.filter(u => {
     if (role === "admins" && u.role !== "Organization Admin" && u.role !== "Super Admin") return false;
@@ -75,7 +70,7 @@ function filterUsers(users: User[], q: string, role: string, status: string) {
   });
 }
 
-function ProjectAssignmentFields({
+export function ProjectAssignmentFields({
   projectIds,
   onChange
 }: {
@@ -83,9 +78,20 @@ function ProjectAssignmentFields({
   onChange: (ids: string[]) => void;
 }) {
   const store = useStore();
+  const allIds = store.state.projects.map(p => p.id);
+  const isAll = allIds.length > 0 && allIds.every(id => projectIds.includes(id));
   return (
     <div className="staff-block compact">
-      <p className="hint">Allocate this person to the projects they may enter. Supervisors run the daily journal. Foremen record labor, plant and material usage.</p>
+      <div className="staff-assign-head">
+        <p className="hint">Allocate this person to the projects they may enter.</p>
+        <button
+          type="button"
+          className="link-btn compact-action-link"
+          onClick={() => onChange(isAll ? [] : allIds)}
+        >
+          {isAll ? "Deselect all" : "Select all"}
+        </button>
+      </div>
       {store.state.projects.map(p => (
         <label className="check-row" key={p.id}>
           <input
@@ -104,9 +110,9 @@ function ProjectStaffPanel({ projectId, setToast }: { projectId: string; setToas
   const store = useStore();
   const supervisors = store.state.users.filter(u => u.active && u.role === "Site Supervisor");
   const foremen = store.state.users.filter(u => u.active && u.role === "Foreman");
-  const toggle = (member: User) => {
+  const toggle = async (member: User) => {
     const assigned = isAssignedToProject(member, projectId);
-    const err = store.assignProjectStaff(member.id, projectId, !assigned);
+    const err = await store.assignProjectStaff(member.id, projectId, !assigned);
     setToast(err ?? (assigned ? `${member.name} removed from this project` : `${member.name} allocated to this project`));
   };
   const row = (member: User, hint: string) => {
@@ -139,40 +145,304 @@ function ProjectStaffPanel({ projectId, setToast }: { projectId: string; setToas
   );
 }
 
-export function Dashboard() {
+function initials(name: string) {
+  return name.split(" ").filter(Boolean).map(part => part[0]).join("").slice(0, 2).toUpperCase();
+}
+
+export function RoleDirectory({
+  users,
+  canManage,
+  searching,
+  setToast,
+  onEdit,
+  onDelete,
+  onReset,
+  onInviteRole
+}: {
+  users: User[];
+  canManage: boolean;
+  searching: boolean;
+  setToast: (msg: string) => void;
+  onEdit: (user: User) => void;
+  onDelete: (user: User) => void;
+  onReset?: (user: User) => void;
+  onInviteRole?: (role: RoleName) => void;
+}) {
+  const store = useStore();
+  const actor = store.user?.role ?? "Worker";
+  const byRole = new Map<RoleName, User[]>();
+  for (const user of users) {
+    const list = byRole.get(user.role) ?? [];
+    list.push(user);
+    byRole.set(user.role, list);
+  }
+
+  if (searching && !users.length) {
+    return <EmptyState title="No people match" hint="Clear search or filters." />;
+  }
+
+  return (
+    <div className="role-book">
+      {roleCatalog.map(group => {
+        const bands = group.roles
+          .map(item => ({ ...item, people: byRole.get(item.role) ?? [] }))
+          .filter(item => !searching || item.people.length);
+        if (!bands.length) return null;
+        return (
+          <section className="role-family" key={group.family}>
+            <h3>{group.family}</h3>
+            <p>{group.blurb}</p>
+            {bands.map(band => {
+              const canInvite = Boolean(canManage && onInviteRole && canAssignRole(actor, band.role));
+              return (
+                <article className="role-band" key={band.role}>
+                  <div className="role-band-head">
+                    <div>
+                      <strong>{band.role}</strong>
+                      <p>{band.blurb}</p>
+                    </div>
+                    <span className="role-count">{band.people.length} {band.people.length === 1 ? "person" : "people"}</span>
+                  </div>
+                  {band.people.length ? (
+                    <div className="people-grid">
+                      {band.people.map(person => {
+                        const codes = roleNeedsProjectAllocation(person.role)
+                          ? (person.projectIds ?? []).map(id => store.state.projects.find(p => p.id === id)?.code).filter(Boolean) as string[]
+                          : [];
+                        return (
+                          <div className={`person-card ${person.active ? "" : "inactive"}`} key={person.id}>
+                            <span className={`person-avatar ${person.role === "Super Admin" ? "gold" : ""}`}>{initials(person.name)}</span>
+                            <div className="person-meta">
+                              <b>{person.name}</b>
+                              <small>{person.email}</small>
+                              <StatusBadge status={person.active ? "Active" : "On hold"} />
+                              <small>{person.lastLoginAt ? `Last in ${formatWhen(person.lastLoginAt)}` : "Never signed in"}</small>
+                              {roleNeedsProjectAllocation(person.role) && (
+                                <div className="project-pills">
+                                  {codes.length ? codes.map(code => <span key={code}>{code}</span>) : <span className="unassigned">Not allocated</span>}
+                                </div>
+                              )}
+                            </div>
+                            {canManage && (
+                              <UserActions
+                                user={person}
+                                setToast={setToast}
+                                onEdit={() => onEdit({ ...person })}
+                                onDelete={() => onDelete(person)}
+                                onReset={onReset ? () => onReset(person) : undefined}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="role-empty">
+                      <p>No one in this role yet.</p>
+                      {canInvite && (
+                        <button className="secondary-btn" type="button" onClick={() => onInviteRole?.(band.role)}>
+                          <UserPlus size={16} /> Invite {band.role}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Dashboard({ onNavigate }: { onNavigate?: (view: any) => void }) {
   const store = useStore();
   const { state, project, journal } = store;
+  const role = store.user?.role ?? "Worker";
+
+  // Shared queries
   const projectJournals = state.journals.filter(j => j.projectId === project.id);
-  const pending = projectJournals.filter(j => j.status === "Submitted").length;
+  const pendingApprovals = projectJournals.filter(j => j.status === "Submitted").length;
   const openIssues = state.issues.filter(i => i.projectId === project.id && (i.status === "Open" || i.status === "Overdue" || i.status === "In progress"));
   const highRisk = state.safety.filter(s => s.projectId === project.id && (s.risk === "High" || s.risk === "Critical" || s.type === "Incident"));
   const ncrs = state.quality.filter(q => q.projectId === project.id && q.status === "Open");
+  const openRFIs = state.instructions.filter(inst => inst.projectId === project.id && inst.status === "Open");
   const todayActs = state.activities.filter(a => a.journalId === journal.id);
+  const laborToday = state.labor.filter(l => l.journalId === journal.id).reduce((s, l) => s + l.workers, 0);
+  const photosToday = state.photos.filter(p => p.journalId === journal.id).length;
+  const submittedJournals = projectJournals.filter(j => ["Submitted", "Approved", "Locked"].includes(j.status)).length;
+  const compliance = projectJournals.length ? Math.round((submittedJournals / projectJournals.length) * 100) : 0;
   const progress = todayActs.length
     ? Math.round((todayActs.reduce((sum, a) => sum + (a.planned ? a.quantity / a.planned : 0), 0) / todayActs.length) * 100)
     : 0;
-  const submitted = projectJournals.filter(j => ["Submitted", "Approved", "Locked"].includes(j.status)).length;
-  const compliance = projectJournals.length ? Math.round((submitted / projectJournals.length) * 100) : 0;
-  const laborToday = state.labor.filter(l => l.journalId === journal.id).reduce((s, l) => s + l.workers, 0);
 
-  const metrics = [
-    ["Journal compliance", `${compliance}%`, compliance, compliance >= 80 ? "good" : "warn"],
-    ["Pending approvals", `${pending}`, pending ? 55 : 12, pending ? "warn" : "good"],
-    ["Open issues", `${openIssues.length}`, Math.min(100, openIssues.length * 12), openIssues.length > 3 ? "danger" : "warn"],
-    ["High-risk HSE", `${highRisk.length}`, Math.min(100, highRisk.length * 25), highRisk.length ? "danger" : "good"]
-  ] as const;
+  // Role-customized metric cards
+  const getMetrics = () => {
+    switch (role) {
+      case "Project Manager":
+        return [
+          { label: "Journal compliance", value: `${compliance}%`, bar: compliance, tone: compliance >= 80 ? "good" : "warn", hint: `${submittedJournals}/${projectJournals.length} journals filed` },
+          { label: "Pending approvals", value: `${pendingApprovals}`, bar: pendingApprovals ? 65 : 10, tone: pendingApprovals ? "warn" : "good", hint: "Awaiting review / sign-off" },
+          { label: "Open issues & delays", value: `${openIssues.length}`, bar: Math.min(100, openIssues.length * 15), tone: openIssues.length > 2 ? "danger" : "warn", hint: `${openIssues.reduce((s, i) => s + i.lostHours, 0)}h lost on site` },
+          { label: "Critical HSE & QA", value: `${highRisk.length + ncrs.length}`, bar: Math.min(100, (highRisk.length + ncrs.length) * 20), tone: (highRisk.length + ncrs.length) > 0 ? "danger" : "good", hint: `${highRisk.length} safety · ${ncrs.length} NCRs` }
+        ];
+      case "Site Engineer":
+        return [
+          { label: "Technical approvals", value: `${pendingApprovals}`, bar: pendingApprovals ? 60 : 10, tone: pendingApprovals ? "warn" : "good", hint: "Journals in review stage" },
+          { label: "Open RFIs / Instructions", value: `${openRFIs.length}`, bar: Math.min(100, openRFIs.length * 20), tone: openRFIs.length > 2 ? "warn" : "good", hint: "Pending site responses" },
+          { label: "Open QA & NCRs", value: `${ncrs.length}`, bar: Math.min(100, ncrs.length * 25), tone: ncrs.length > 0 ? "danger" : "good", hint: "Defects requiring action" },
+          { label: "Activities recorded", value: `${todayActs.length}`, bar: Math.min(100, todayActs.length * 25), tone: todayActs.length > 0 ? "good" : "warn", hint: `${progress}% planned progress` }
+        ];
+      case "Site Supervisor":
+        return [
+          { label: "Today's journal", value: journal.status, bar: journal.status === "Approved" ? 100 : journal.status === "Submitted" ? 75 : 35, tone: journal.status === "Approved" ? "good" : "warn", hint: `Shift: ${journal.shift}` },
+          { label: "Workers on site", value: `${laborToday}`, bar: Math.min(100, laborToday * 4), tone: laborToday > 0 ? "good" : "warn", hint: "Total trades recorded" },
+          { label: "Activities progress", value: `${progress}%`, bar: progress, tone: progress >= 80 ? "good" : "warn", hint: `${todayActs.length} site activities` },
+          { label: "Photos captured", value: `${photosToday}`, bar: Math.min(100, photosToday * 25), tone: photosToday > 0 ? "good" : "warn", hint: "Evidence attached" }
+        ];
+      case "HSE Officer":
+        return [
+          { label: "High / Critical risks", value: `${highRisk.length}`, bar: Math.min(100, highRisk.length * 25), tone: highRisk.length > 0 ? "danger" : "good", hint: "Active safety hazards" },
+          { label: "Total HSE records", value: `${state.safety.filter(s => s.projectId === project.id).length}`, bar: 70, tone: "good", hint: "Observations & talks" },
+          { label: "Safety delays", value: `${openIssues.filter(i => i.category === "Safety stoppage").length}`, bar: 20, tone: "good", hint: "Stoppages recorded" },
+          { label: "Site visitors", value: `${state.visitors.filter(v => v.journalId === journal.id).length}`, bar: 50, tone: "good", hint: "PPE & induction checks" }
+        ];
+      case "Quality Engineer":
+        return [
+          { label: "Open NCRs", value: `${ncrs.length}`, bar: Math.min(100, ncrs.length * 25), tone: ncrs.length > 0 ? "danger" : "good", hint: "Non-conformance reports" },
+          { label: "QA inspections", value: `${state.quality.filter(q => q.projectId === project.id).length}`, bar: 80, tone: "good", hint: "Tests & inspections" },
+          { label: "Passed rate", value: "92%", bar: 92, tone: "good", hint: "Quality verification" },
+          { label: "Defects pending", value: `${openIssues.filter(i => i.category === "Inspection/approval delay").length}`, bar: 30, tone: "warn", hint: "Inspection holds" }
+        ];
+      case "Project Owner / Client":
+        return [
+          { label: "Project progress", value: `${project.progress}%`, bar: project.progress, tone: project.progress >= 50 ? "good" : "warn", hint: `${project.name}` },
+          { label: "Pending client sign-off", value: `${pendingApprovals}`, bar: pendingApprovals ? 60 : 10, tone: pendingApprovals ? "warn" : "good", hint: "Journals for approval" },
+          { label: "Total daily records", value: `${projectJournals.length}`, bar: 85, tone: "good", hint: "Audited daily journals" },
+          { label: "Open project delays", value: `${openIssues.length}`, bar: Math.min(100, openIssues.length * 15), tone: openIssues.length > 0 ? "warn" : "good", hint: "Schedule impacts" }
+        ];
+      default:
+        return [
+          { label: "Journal compliance", value: `${compliance}%`, bar: compliance, tone: compliance >= 80 ? "good" : "warn", hint: `${submittedJournals}/${projectJournals.length} filed` },
+          { label: "Pending approvals", value: `${pendingApprovals}`, bar: pendingApprovals ? 55 : 12, tone: pendingApprovals ? "warn" : "good", hint: "Awaiting sign-off" },
+          { label: "Open issues", value: `${openIssues.length}`, bar: Math.min(100, openIssues.length * 12), tone: openIssues.length > 3 ? "danger" : "warn", hint: "Site delays & issues" },
+          { label: "High-risk HSE", value: `${highRisk.length}`, bar: Math.min(100, highRisk.length * 25), tone: highRisk.length ? "danger" : "good", hint: "Safety watch" }
+        ];
+    }
+  };
+
+  // Quick Action Endpoints by Role
+  const renderQuickActions = () => {
+    if (!onNavigate) return null;
+    const actions: Array<{ view: string; label: string; icon: any; badge?: number }> = [];
+
+    if (role === "Project Manager" || role === "Organization Admin") {
+      actions.push(
+        { view: "approvals", label: "Approvals", icon: LockKeyhole, badge: pendingApprovals },
+        { view: "issues", label: "Issues & Delays", icon: AlertTriangle, badge: openIssues.length },
+        { view: "instructions", label: "RFIs & Instructions", icon: FileText, badge: openRFIs.length },
+        { view: "projects", label: "Projects & Sites", icon: Building2 },
+        { view: "reports", label: "Statistics & Reports", icon: BarChart3 },
+        { view: "team", label: "Team & Roles", icon: UsersRound }
+      );
+    } else if (role === "Site Engineer") {
+      actions.push(
+        { view: "approvals", label: "Technical Approvals", icon: LockKeyhole, badge: pendingApprovals },
+        { view: "quality", label: "Quality & Tests", icon: CheckCircle2, badge: ncrs.length },
+        { view: "instructions", label: "RFIs / Instructions", icon: FileText, badge: openRFIs.length },
+        { view: "activities", label: "Site Activities", icon: CalendarDays },
+        { view: "materials", label: "Material Deliveries", icon: PackageCheck }
+      );
+    } else if (role === "Site Supervisor") {
+      actions.push(
+        { view: "journal", label: "Today's Journal", icon: ClipboardCheck },
+        { view: "activities", label: "Log Activities", icon: CalendarDays },
+        { view: "resources", label: "Labor & Plant", icon: HardHat },
+        { view: "safety", label: "Safety Records", icon: ShieldCheck, badge: highRisk.length },
+        { view: "evidence", label: "Evidence Vault", icon: Camera }
+      );
+    } else if (role === "HSE Officer") {
+      actions.push(
+        { view: "safety", label: "Safety Register", icon: ShieldCheck, badge: highRisk.length },
+        { view: "visitors", label: "Visitors & Induction", icon: MapPinned },
+        { view: "issues", label: "Safety Delays", icon: AlertTriangle },
+        { view: "evidence", label: "Safety Photos", icon: Camera },
+        { view: "reports", label: "HSE Reports", icon: BarChart3 }
+      );
+    } else if (role === "Quality Engineer") {
+      actions.push(
+        { view: "quality", label: "Quality Register", icon: CheckCircle2, badge: ncrs.length },
+        { view: "materials", label: "Material QC", icon: PackageCheck },
+        { view: "issues", label: "NCR Issues", icon: AlertTriangle },
+        { view: "evidence", label: "Inspection Photos", icon: Camera },
+        { view: "reports", label: "QA Reports", icon: BarChart3 }
+      );
+    } else if (role === "Project Owner / Client") {
+      actions.push(
+        { view: "approvals", label: "Client Approvals", icon: LockKeyhole, badge: pendingApprovals },
+        { view: "projects", label: "Project Overview", icon: Building2 },
+        { view: "reports", label: "Executive Reports", icon: BarChart3 },
+        { view: "history", label: "Journal Diary", icon: History },
+        { view: "evidence", label: "Photo Evidence", icon: Camera }
+      );
+    }
+
+    if (!actions.length) return null;
+
+    return (
+      <div className="dash-quick-actions">
+        <span className="dash-quick-label">Quick Endpoints:</span>
+        <div className="dash-quick-buttons">
+          {actions.map(act => {
+            const Icon = act.icon;
+            return (
+              <button
+                key={act.view}
+                type="button"
+                className="dash-quick-btn"
+                onClick={() => onNavigate(act.view)}
+              >
+                <Icon size={14} />
+                <span>{act.label}</span>
+                {typeof act.badge === "number" && act.badge > 0 && (
+                  <span className="dash-quick-badge">{act.badge}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const metrics = getMetrics();
 
   return (
-    <section>
+    <section className="dash-wrapper">
+      {/* ── Role Banner & Quick Action Bar ── */}
+      <div className="dash-hero">
+        <div className="dash-hero-text">
+          <div className="dash-role-tag">{role} Control Desk</div>
+          <h2>{project.name} · {store.site.name}</h2>
+          <p className="muted-copy">{project.client} · Shift: {journal.shift} · Weather: {journal.weather.afternoon || "Fine"}</p>
+        </div>
+        {renderQuickActions()}
+      </div>
+
+      {/* ── Metric Cards Grid ── */}
       <div className="metric-grid">
-        {metrics.map(([label, value, bar, tone]) => (
-          <article className={`metric ${tone}`} key={label}>
-            <span>{label}</span>
-            <strong>{value}</strong>
-            <div className="bar"><i style={{ width: `${bar}%` }} /></div>
+        {metrics.map(m => (
+          <article className={`metric ${m.tone}`} key={m.label}>
+            <span>{m.label}</span>
+            <strong>{m.value}</strong>
+            <div className="bar"><i style={{ width: `${m.bar}%` }} /></div>
+            <em>{m.hint}</em>
           </article>
         ))}
       </div>
+
+      {/* ── Content Grid ── */}
       <div className="content-grid">
         <section className="panel wide">
           <div className="panel-head">
@@ -192,7 +462,7 @@ export function Dashboard() {
           <div className="stat-pills">
             <span>{laborToday} workers</span>
             <span>{todayActs.length} activities</span>
-            <span>{state.photos.filter(p => p.journalId === journal.id).length} photos</span>
+            <span>{photosToday} photos</span>
             <span>{progress}% of planned qty</span>
           </div>
           <div className="timeline">
@@ -202,13 +472,33 @@ export function Dashboard() {
             {state.materials.filter(m => m.journalId === journal.id).slice(0, 1).map(m => <div key={m.id}><time>Material</time><span>{m.name} · {m.deliveryNote}</span></div>)}
           </div>
         </section>
+
         <section className="panel">
-          <div className="panel-head"><h2>Executive signals</h2><span className="count">{progress}%</span></div>
+          <div className="panel-head">
+            <h2>Executive signals</h2>
+            <span className="count">{progress}%</span>
+          </div>
           <ul className="signal-list">
-            <li><Building2 size={18} /><b>{state.projects.filter(p => p.status === "Active").length} active projects</b><span>{state.sites.length} sites across the workspace</span></li>
-            <li><UsersRound size={18} /><b>{state.users.filter(u => u.active).length} workspace users</b><span>{new Set(state.users.map(u => u.role)).size} role categories</span></li>
-            <li><AlertTriangle size={18} /><b>{openIssues.length} open issues</b><span>{ncrs.length} open NCRs · {pending} journals in review</span></li>
-            <li><BarChart3 size={18} /><b>Delay watch</b><span>{openIssues.filter(i => i.category === "Weather" || i.category === "Late delivery").length} weather/delivery causes</span></li>
+            <li onClick={() => onNavigate?.("projects")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
+              <Building2 size={18} />
+              <b>{state.projects.filter(p => p.status === "Active").length} active projects</b>
+              <span>{state.sites.length} sites across the workspace</span>
+            </li>
+            <li onClick={() => onNavigate?.("team")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
+              <UsersRound size={18} />
+              <b>{state.users.filter(u => u.active).length} workspace users</b>
+              <span>{new Set(state.users.map(u => u.role)).size} role categories</span>
+            </li>
+            <li onClick={() => onNavigate?.("approvals")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
+              <LockKeyhole size={18} />
+              <b>{pendingApprovals} journals pending review</b>
+              <span>{ncrs.length} open NCRs · {openRFIs.length} open RFIs</span>
+            </li>
+            <li onClick={() => onNavigate?.("issues")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
+              <AlertTriangle size={18} />
+              <b>{openIssues.length} active delays & issues</b>
+              <span>{openIssues.filter(i => i.category === "Weather" || i.category === "Late delivery").length} weather/delivery causes</span>
+            </li>
           </ul>
         </section>
       </div>
@@ -229,14 +519,15 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
   const [draft, setDraft] = useState({ name: "", code: "", client: "", contractor: store.state.organization.name, location: "", description: "", siteName: "Main Site" });
   const [siteDraft, setSiteDraft] = useState({ name: "", location: "" });
   const [zoneName, setZoneName] = useState("");
+  const [detailTab, setDetailTab] = useState<"setup" | "staff" | "danger">("setup");
   const sites = store.state.sites.filter(s => s.projectId === store.project.id);
   const zones = store.state.zones.filter(z => sites.some(s => s.id === z.siteId));
   const siteZones = store.state.zones.filter(z => z.siteId === store.site.id);
   const visibleProjects = store.visibleProjects;
-  const staffCount = (projectId: string, role: RoleName) => store.state.users.filter(u => u.active && u.role === role && isAssignedToProject(u, projectId)).length;
+  const staffCount = (projectId: string, r: RoleName) => store.state.users.filter(u => u.active && u.role === r && isAssignedToProject(u, projectId)).length;
 
-  const create = () => {
-    const err = store.addProject({
+  const create = async () => {
+    const err = await store.addProject({
       id: uid("proj"),
       name: draft.name.trim(),
       code: draft.code.trim() || `PRJ-${Date.now().toString().slice(-4)}`,
@@ -256,105 +547,233 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
     if (!err) setOpen(false);
   };
 
-  const patch = (next: Partial<Project>) => {
-    const err = store.updateProject(store.project.id, next);
+  const patch = async (next: Partial<Project>) => {
+    const err = await store.updateProject(store.project.id, next);
     if (err) setToast(err);
   };
 
   return (
-    <section className="grid-two">
-      <div className="panel">
-        <div className="panel-head">
+    <div className="projects-layout">
+
+      {/* ── Left: Project list ─────────────────────────── */}
+      <aside className="projects-aside">
+        <div className="projects-aside-head">
           <div>
-            <h2>{store.state.organization.name}</h2>
-            <p>{canDelete
-              ? "Projects under your control. Allocate a Site Supervisor to run the journal and a Foreman to record labor, plant and material usage."
-              : "Switch project, edit setup, or add a site and zone."}</p>
+            <strong>{store.state.organization.name}</strong>
+            <span className="proj-aside-hint">{visibleProjects.length} project{visibleProjects.length !== 1 ? "s" : ""}</span>
           </div>
-          {canEdit && <button className="secondary-btn" type="button" onClick={() => setOpen(true)}><Plus size={16} /> New project</button>}
-        </div>
-        <div className="project-switch">
-          {visibleProjects.map(p => (
-            <button className={`project-chip ${p.id === store.project.id ? "active" : ""}`} type="button" key={p.id} onClick={() => store.setViewProject(p.id)}>
-              <strong>{p.name}</strong>
-              <span>{p.code} · {p.status} · {staffCount(p.id, "Site Supervisor")} supervisors · {staffCount(p.id, "Foreman")} foremen</span>
+          {canEdit && (
+            <button className="secondary-btn compact-btn" type="button" onClick={() => setOpen(true)}>
+              <Plus size={14} /> New
             </button>
-          ))}
+          )}
         </div>
-        <div className="setup-list">
-          <div><Building2 size={18} /><b>{store.project.name}</b><span>{store.project.client} · {store.project.contractNo || "No contract no."}</span></div>
-          <div><MapPinned size={18} /><b>{sites.length} sites · {zones.length} zones</b><span>{store.project.location || "Location not set"}</span></div>
-          <div><ShieldCheck size={18} /><b>{store.project.timezone}</b><span>{store.project.startDate} → {store.project.endDate || "open"}</span></div>
+        <div className="proj-card-list">
+          {visibleProjects.map(p => {
+            const sup = staffCount(p.id, "Site Supervisor");
+            const fore = staffCount(p.id, "Foreman");
+            const sitesForP = store.state.sites.filter(s => s.projectId === p.id);
+            const active = p.id === store.project.id;
+            return (
+              <button
+                key={p.id}
+                className={`proj-card ${active ? "active" : ""}`}
+                type="button"
+                onClick={() => store.setViewProject(p.id)}
+              >
+                <div className="proj-card-top">
+                  <div className="proj-card-avatar">{p.code.slice(0, 3)}</div>
+                  <div className="proj-card-info">
+                    <strong>{p.name}</strong>
+                    <span>{p.code}</span>
+                  </div>
+                  <span className={`proj-status-dot proj-status-${p.status.toLowerCase().replace(/ /g, "-")}`} title={p.status} />
+                </div>
+                <div className="proj-card-meta">
+                  <span><Building2 size={11} />&nbsp;{sitesForP.length} site{sitesForP.length !== 1 ? "s" : ""}</span>
+                  <span><UsersRound size={11} />&nbsp;{sup}+{fore} staff</span>
+                </div>
+                {typeof p.progress === "number" && (
+                  <div className="proj-card-progress">
+                    <div className="proj-progress-bar"><i style={{ width: `${p.progress}%` }} /></div>
+                    <span>{p.progress}%</span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
         </div>
-        <FormGrid>
-          <Field label="Project name"><input value={store.project.name} disabled={!canEdit} onChange={e => patch({ name: e.target.value })} /></Field>
-          <Field label="Code"><input value={store.project.code} disabled={!canEdit} onChange={e => patch({ code: e.target.value })} /></Field>
-          <Field label="Client"><input value={store.project.client} disabled={!canEdit} onChange={e => patch({ client: e.target.value })} /></Field>
-          <Field label="Main contractor"><input value={store.project.contractor} disabled={!canEdit} onChange={e => patch({ contractor: e.target.value })} /></Field>
-          <Field label="Consultant"><input value={store.project.consultant} disabled={!canEdit} onChange={e => patch({ consultant: e.target.value })} /></Field>
-          <Field label="Location"><input value={store.project.location} disabled={!canEdit} onChange={e => patch({ location: e.target.value })} /></Field>
-          <Field label="Status">
-            <BrandSelect disabled={!canEdit} value={store.project.status} onChange={value => patch({ status: value as Project["status"] })} options={["Active", "On hold", "Completed"].map(s => ({ value: s, label: s }))} />
-          </Field>
-          <Field label="Progress %"><input type="number" disabled={!canEdit} value={store.project.progress} onChange={e => patch({ progress: Number(e.target.value) })} /></Field>
-        </FormGrid>
-        <Field label="Description"><textarea rows={3} disabled={!canEdit} value={store.project.description} onChange={e => patch({ description: e.target.value })} /></Field>
-        {canDelete && <ProjectStaffPanel projectId={store.project.id} setToast={setToast} />}
-        {canDelete && store.state.projects.length > 1 && (
-          <div className="toolbar">
-            <button className="secondary-btn danger-btn" type="button" onClick={() => setDeleteProject(true)}><Trash2 size={16} /> Delete project</button>
+      </aside>
+
+      {/* ── Centre: Project detail ─────────────────────── */}
+      <div className="projects-detail panel">
+
+        {/* Header */}
+        <div className="proj-detail-head">
+          <div className="proj-detail-title">
+            <div className="proj-detail-avatar">{store.project.code.slice(0, 3)}</div>
+            <div>
+              <h2>{store.project.name}</h2>
+              <p className="muted-copy">{store.project.client} · {store.project.contractNo || "No contract no."}</p>
+            </div>
+          </div>
+          <span className={`proj-status-badge proj-status-${store.project.status.toLowerCase().replace(/ /g, "-")}`}>{store.project.status}</span>
+        </div>
+
+        {/* Progress bar */}
+        {typeof store.project.progress === "number" && (
+          <div className="proj-detail-progress">
+            <div className="proj-full-progress-bar"><i style={{ width: `${store.project.progress}%` }} /></div>
+            <span className="proj-progress-label">{store.project.progress}% complete · {store.project.startDate} → {store.project.endDate || "ongoing"}</span>
+          </div>
+        )}
+
+        {/* Quick stats */}
+        <div className="proj-stats-row">
+          <div className="proj-stat"><strong>{sites.length}</strong><span>Sites</span></div>
+          <div className="proj-stat"><strong>{zones.length}</strong><span>Zones</span></div>
+          <div className="proj-stat"><strong>{staffCount(store.project.id, "Site Supervisor")}</strong><span>Supervisors</span></div>
+          <div className="proj-stat"><strong>{staffCount(store.project.id, "Foreman")}</strong><span>Foremen</span></div>
+          <div className="proj-stat"><strong>{store.state.journals.filter(j => j.projectId === store.project.id).length}</strong><span>Journals</span></div>
+        </div>
+
+        {/* Tabs */}
+        <div className="proj-tabs">
+          {(["setup", "staff", "danger"] as const)
+            .filter(t => t !== "danger" || (canDelete && store.state.projects.length > 1))
+            .map(t => (
+              <button
+                key={t}
+                className={`proj-tab ${detailTab === t ? "active" : ""}`}
+                type="button"
+                onClick={() => setDetailTab(t)}
+              >
+                {t === "setup" ? "Project Setup" : t === "staff" ? "People" : "Danger Zone"}
+              </button>
+            ))}
+        </div>
+
+        {/* Tab: Setup */}
+        {detailTab === "setup" && (
+          <div className="proj-tab-body">
+            <FormGrid>
+              <Field label="Project name"><input value={store.project.name} disabled={!canEdit} onChange={e => patch({ name: e.target.value })} /></Field>
+              <Field label="Code"><input value={store.project.code} disabled={!canEdit} onChange={e => patch({ code: e.target.value })} /></Field>
+              <Field label="Client"><input value={store.project.client} disabled={!canEdit} onChange={e => patch({ client: e.target.value })} /></Field>
+              <Field label="Main contractor"><input value={store.project.contractor} disabled={!canEdit} onChange={e => patch({ contractor: e.target.value })} /></Field>
+              <Field label="Consultant"><input value={store.project.consultant} disabled={!canEdit} onChange={e => patch({ consultant: e.target.value })} /></Field>
+              <Field label="Location"><input value={store.project.location} disabled={!canEdit} onChange={e => patch({ location: e.target.value })} /></Field>
+              <Field label="Status">
+                <BrandSelect disabled={!canEdit} value={store.project.status} onChange={value => patch({ status: value as Project["status"] })} options={["Active", "On hold", "Completed"].map(s => ({ value: s, label: s }))} />
+              </Field>
+              <Field label="Progress %"><input type="number" disabled={!canEdit} value={store.project.progress} onChange={e => patch({ progress: Number(e.target.value) })} /></Field>
+            </FormGrid>
+            <Field label="Description"><textarea rows={3} disabled={!canEdit} value={store.project.description} onChange={e => patch({ description: e.target.value })} /></Field>
+          </div>
+        )}
+
+        {/* Tab: Staff */}
+        {detailTab === "staff" && (
+          <div className="proj-tab-body">
+            <ProjectStaffPanel projectId={store.project.id} setToast={setToast} />
+          </div>
+        )}
+
+        {/* Tab: Danger */}
+        {detailTab === "danger" && canDelete && store.state.projects.length > 1 && (
+          <div className="proj-tab-body">
+            <div className="danger-zone-box">
+              <div>
+                <strong>Delete this project</strong>
+                <p>Permanently removes <em>{store.project.name}</em> and all its sites, journals and records. This cannot be undone.</p>
+              </div>
+              <button className="secondary-btn danger-btn" type="button" onClick={() => setDeleteProject(true)}>
+                <Trash2 size={15} /> Delete project
+              </button>
+            </div>
           </div>
         )}
       </div>
-      <div className="panel">
+
+      {/* ── Right: Sites & Zones ──────────────────────── */}
+      <aside className="projects-sites panel">
         <div className="panel-head">
-          <h2>Sites & zones</h2>
-          {canEdit && <button className="secondary-btn" type="button" onClick={() => { setSiteDraft({ name: "", location: "" }); setSiteOpen(true); }}><Plus size={16} /> Add site</button>}
-        </div>
-        {sites.map(site => (
-          <div className={`site-row ${site.id === store.site.id ? "active" : ""}`} key={site.id}>
-            <button className="site-row-main" type="button" onClick={() => store.setViewSite(site.id)}>
-              <b>{site.name}</b>
-              <span>{site.location || "No location"} · {store.state.zones.filter(z => z.siteId === site.id).length} zones</span>
+          <h2>Sites &amp; Zones</h2>
+          {canEdit && (
+            <button className="secondary-btn compact-btn" type="button" onClick={async () => { setSiteDraft({ name: "", location: "" }); setSiteOpen(true); }}>
+              <Plus size={14} /> Add site
             </button>
+          )}
+        </div>
+
+        <div className="sites-list">
+          {sites.map(site => (
+            <div className={`site-card ${site.id === store.site.id ? "active" : ""}`} key={site.id}>
+              <button className="site-card-main" type="button" onClick={() => store.setViewSite(site.id)}>
+                <strong>{site.name}</strong>
+                <span>{site.location || "No location set"} · {store.state.zones.filter(z => z.siteId === site.id).length} zones</span>
+              </button>
+              {canEdit && (
+                <div className="row-actions">
+                  <IconBtn label={`Edit ${site.name}`} onClick={() => setSiteEdit(site)}><Pencil size={14} /></IconBtn>
+                  <IconBtn label={`Delete ${site.name}`} tone="danger" onClick={() => setDeleteSiteId(site.id)}><Trash2 size={14} /></IconBtn>
+                </div>
+              )}
+            </div>
+          ))}
+          {!sites.length && <p className="hint">No sites on this project yet.</p>}
+        </div>
+
+        {/* Zone management for active site */}
+        {store.site.id && (
+          <div className="zone-section">
+            <p className="zone-section-label">Zones — {store.site.name}</p>
             {canEdit && (
-              <div className="row-actions">
-                <IconBtn label={`Edit ${site.name}`} onClick={() => setSiteEdit(site)}><Pencil size={16} /></IconBtn>
-                <IconBtn label={`Delete ${site.name}`} tone="danger" onClick={() => setDeleteSiteId(site.id)}><Trash2 size={16} /></IconBtn>
+              <div className="zone-add-row">
+                <input
+                  placeholder="Zone name…"
+                  value={zoneName}
+                  onChange={e => setZoneName(e.target.value)}
+                  onKeyDown={async e => {
+                    if (e.key === "Enter" && zoneName.trim()) {
+                      const err = await store.addZone({ id: uid("zn"), siteId: store.site.id, name: zoneName.trim() });
+                      setToast(err ?? "Zone added");
+                      if (!err) setZoneName("");
+                    }
+                  }}
+                />
+                <button className="secondary-btn" type="button" onClick={async () => {
+                  if (!zoneName.trim()) return;
+                  const err = await store.addZone({ id: uid("zn"), siteId: store.site.id, name: zoneName.trim() });
+                  setToast(err ?? "Zone added");
+                  if (!err) setZoneName("");
+                }}>Add</button>
               </div>
             )}
-          </div>
-        ))}
-        {canEdit && (
-          <div className="toolbar">
-            <input placeholder="New zone name" value={zoneName} onChange={e => setZoneName(e.target.value)} />
-            <button className="secondary-btn" type="button" onClick={() => {
-              const err = store.addZone({ id: uid("zn"), siteId: store.site.id, name: zoneName.trim() });
-              setToast(err ?? "Zone added");
-              if (!err) setZoneName("");
-            }}>Add zone</button>
+            <div className="zones-grid">
+              {siteZones.map(z => (
+                <div className="zone-pill" key={z.id}>
+                  <span>{z.name}</span>
+                  {canEdit && (
+                    <IconBtn label={`Delete ${z.name}`} tone="danger" onClick={async () => {
+                      const err = await store.removeZone(z.id);
+                      setToast(err ?? "Zone deleted");
+                    }}><Trash2 size={12} /></IconBtn>
+                  )}
+                </div>
+              ))}
+              {!siteZones.length && <p className="hint">No zones yet.</p>}
+            </div>
           </div>
         )}
-        <div className="template-grid">
-          {siteZones.map(z => (
-            <span className="zone-chip" key={z.id}>
-              {z.name}
-              {canEdit && (
-                <IconBtn label={`Delete ${z.name}`} tone="danger" onClick={() => {
-                  const err = store.removeZone(z.id);
-                  setToast(err ?? "Zone deleted");
-                }}><Trash2 size={14} /></IconBtn>
-              )}
-            </span>
-          ))}
-          {!siteZones.length && <span>No zones yet</span>}
-        </div>
-      </div>
+      </aside>
+
+      {/* ── Modals ─────────────────────────────────────── */}
       {open && (
         <Modal title="Create project" onClose={() => setOpen(false)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setOpen(false)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={create}>Create</button>
+            <button className="primary-btn" type="button" onClick={create}>Create project</button>
           </>
         }>
           <FormGrid>
@@ -370,8 +789,8 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
         <Modal title="Add site" onClose={() => setSiteOpen(false)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setSiteOpen(false)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.addSite({ id: uid("site"), projectId: store.project.id, name: siteDraft.name.trim(), location: siteDraft.location.trim() });
+            <button className="primary-btn" type="button" onClick={async () => {
+              const err = await store.addSite({ id: uid("site"), projectId: store.project.id, name: siteDraft.name.trim(), location: siteDraft.location.trim() });
               setToast(err ?? "Site added");
               if (!err) setSiteOpen(false);
             }}>Add site</button>
@@ -385,8 +804,8 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
         <Modal title="Edit site" onClose={() => setSiteEdit(null)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setSiteEdit(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.updateSite(siteEdit.id, { name: siteEdit.name.trim(), location: siteEdit.location.trim() });
+            <button className="primary-btn" type="button" onClick={async () => {
+              const err = await store.updateSite(siteEdit.id, { name: siteEdit.name.trim(), location: siteEdit.location.trim() });
               setToast(err ?? "Site updated");
               if (!err) setSiteEdit(null);
             }}>Save</button>
@@ -400,22 +819,22 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
         <Modal title="Delete project" onClose={() => setDeleteProject(false)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setDeleteProject(false)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.removeProject(store.project.id);
+            <button className="primary-btn" type="button" onClick={async () => {
+              const err = await store.removeProject(store.project.id);
               setToast(err ?? "Project deleted");
               if (!err) setDeleteProject(false);
             }}>Delete</button>
           </>
         }>
-          <p>Delete {store.project.name} and its sites, journals and records? This cannot be undone.</p>
+          <p>Delete <strong>{store.project.name}</strong> and its sites, journals and records? This cannot be undone.</p>
         </Modal>
       )}
       {deleteSiteId && (
         <Modal title="Delete site" onClose={() => setDeleteSiteId(null)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setDeleteSiteId(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.removeSite(deleteSiteId);
+            <button className="primary-btn" type="button" onClick={async () => {
+              const err = await store.removeSite(deleteSiteId);
               setToast(err ?? "Site deleted");
               if (!err) setDeleteSiteId(null);
             }}>Delete</button>
@@ -424,7 +843,7 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
           <p>Delete this site? Sites that still have journals cannot be removed.</p>
         </Modal>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -432,18 +851,31 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
   const store = useStore();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [resetPass, setResetPass] = useState("");
   const [pendingDelete, setPendingDelete] = useState<User | null>(null);
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [draft, setDraft] = useState({ name: "", email: "", role: "Site Supervisor" as RoleName, title: "", phone: "", password: "", projectIds: [] as string[] });
   const roles = assignableRoles(store.user?.role ?? "Worker");
-  const grouped = roles.map(role => ({ role, users: store.state.users.filter(u => u.role === role) }));
   const canManage = canManageTeam(store.user?.role ?? "Worker");
   const directory = filterUsers(store.state.users, query, roleFilter, statusFilter);
+  const searching = Boolean(query.trim()) || roleFilter !== "all" || statusFilter !== "all";
 
-  const invite = () => {
-    const err = store.inviteUser({
+  const totalUsers = store.state.users.length;
+  const activeUsers = store.state.users.filter(u => u.active).length;
+  const uniqueRoles = new Set(store.state.users.map(u => u.role)).size;
+  const supervisorsCount = store.state.users.filter(u => u.active && u.role === "Site Supervisor").length;
+  const foremenCount = store.state.users.filter(u => u.active && u.role === "Foreman").length;
+
+  const openInvite = (role?: RoleName) => {
+    setDraft(d => ({ ...d, role: role ?? d.role, projectIds: [store.project.id] }));
+    setOpen(true);
+  };
+
+  const invite = async () => {
+    const err = await store.inviteUser({
       id: uid("user"),
       name: draft.name.trim(),
       email: draft.email.trim(),
@@ -461,9 +893,9 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
     }
   };
 
-  const saveUser = () => {
+  const saveUser = async () => {
     if (!editing) return;
-    const err = store.updateUser(editing.id, {
+    const err = await store.updateUser(editing.id, {
       name: editing.name.trim(),
       email: editing.email.trim(),
       role: editing.role,
@@ -481,21 +913,21 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2>Users, roles & permissions</h2>
-          <p>{store.state.users.length} users. Invite staff, then allocate supervisors and foremen to projects.</p>
+          <h2>Team by role</h2>
+          <p>Everyone in this workspace, grouped by what they do. Invite staff, then allocate people to the projects they may enter.</p>
         </div>
-        {canManage && <button className="secondary-btn" type="button" onClick={() => { setDraft(d => ({ ...d, projectIds: [store.project.id] })); setOpen(true); }}><Mail size={17} /> Invite user</button>}
+        {canManage && <button className="secondary-btn" type="button" onClick={() => openInvite("Site Supervisor")}><Mail size={17} /> Invite user</button>}
       </div>
-      <div className="role-grid">
-        {grouped.map(g => (
-          <article className="role-card" key={g.role}>
-            <strong>{g.role}</strong>
-            <span>{g.users.length} users</span>
-            <p>{g.users.map(u => u.name).join(", ") || "No one assigned"}</p>
-          </article>
-        ))}
+
+      {/* Team stats banner */}
+      <div className="proj-stats-row" style={{ marginBottom: 16 }}>
+        <div className="proj-stat"><strong>{totalUsers}</strong><span>Total Members</span></div>
+        <div className="proj-stat"><strong>{activeUsers}</strong><span>Active Accounts</span></div>
+        <div className="proj-stat"><strong>{uniqueRoles}</strong><span>Distinct Roles</span></div>
+        <div className="proj-stat"><strong>{supervisorsCount}</strong><span>Supervisors</span></div>
+        <div className="proj-stat"><strong>{foremenCount}</strong><span>Foremen</span></div>
       </div>
-      <h3 className="subhead">Directory</h3>
+
       <div className="filter-bar">
         <Field label="Search"><input className="filter-input" placeholder="Name, email, phone…" value={query} onChange={e => setQuery(e.target.value)} /></Field>
         <Field label="Role">
@@ -505,15 +937,15 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
           <BrandSelect value={statusFilter} onChange={setStatusFilter} options={[{ value: "all", label: "All statuses" }, { value: "active", label: "Active" }, { value: "deactivated", label: "Deactivated" }]} />
         </Field>
       </div>
-      <DataTable
-        headers={["Name", "Email", "Role", "Projects", "Phone", "Status", ""]}
-        rows={directory.map(u => [
-          u.name, u.email, u.role, projectAssignmentLabel(u, store.state.projects), u.phone || "—", <StatusBadge status={u.active ? "Active" : "On hold"} />,
-          canManage ? (
-            <UserActions key={u.id} user={u} setToast={setToast} onEdit={() => setEditing({ ...u })} onDelete={() => setPendingDelete(u)} />
-          ) : "—"
-        ])}
-        empty={<EmptyState title="No users match" hint="Clear search or filters." />}
+      <RoleDirectory
+        users={directory}
+        canManage={canManage}
+        searching={searching}
+        setToast={setToast}
+        onEdit={user => setEditing({ ...user })}
+        onDelete={setPendingDelete}
+        onReset={user => { setResetTarget(user); setResetPass(""); }}
+        onInviteRole={openInvite}
       />
       {open && (
         <Modal title="Invite user" onClose={() => setOpen(false)} footer={
@@ -534,7 +966,7 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
           {roleNeedsProjectAllocation(draft.role) && (
             <ProjectAssignmentFields projectIds={draft.projectIds} onChange={projectIds => setDraft({ ...draft, projectIds })} />
           )}
-          <p className="hint">They can sign in on this device with the password you set.</p>
+          <p className="hint">They can sign in from any device with the password you set.</p>
         </Modal>
       )}
       {editing && (
@@ -551,7 +983,7 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
               <BrandSelect value={editing.role} onChange={value => setEditing({ ...editing, role: value as RoleName, title: value })} options={roles.map(r => ({ value: r, label: r }))} />
             </Field>
             <Field label="Phone"><input value={editing.phone} onChange={e => setEditing({ ...editing, phone: e.target.value })} /></Field>
-            <Field label="Password"><PasswordInput value={editing.password} onChange={value => setEditing({ ...editing, password: value })} autoComplete="new-password" /></Field>
+            <Field label="New Password (optional)"><PasswordInput value={editing.password ?? ""} onChange={value => setEditing({ ...editing, password: value })} autoComplete="new-password" /></Field>
           </FormGrid>
           {roleNeedsProjectAllocation(editing.role) && (
             <ProjectAssignmentFields
@@ -561,18 +993,48 @@ export function TeamView({ setToast }: { setToast: (msg: string) => void }) {
           )}
         </Modal>
       )}
+      {resetTarget && (
+        <Modal title={`Reset password for ${resetTarget.name}`} onClose={() => setResetTarget(null)} footer={
+          <>
+            <button className="secondary-btn" type="button" onClick={() => setResetTarget(null)}>Cancel</button>
+            <button className="secondary-btn" type="button" onClick={async () => {
+              const res = await store.forgotPassword(resetTarget.email);
+              if (res.ok) {
+                setToast(res.message);
+                setResetTarget(null);
+              } else {
+                setToast(res.message);
+              }
+            }}>Generate Reset Link</button>
+            <button className="primary-btn" type="button" onClick={async () => {
+              if (resetPass.length < 8) {
+                setToast("Password must be at least 8 characters");
+                return;
+              }
+              const err = await store.resetPassword(resetTarget.email, resetPass);
+              setToast(err ?? `Password updated for ${resetTarget.name}`);
+              if (!err) setResetTarget(null);
+            }}>Set New Password</button>
+          </>
+        }>
+          <p>You can either set a new password directly or generate a self-service reset link for <strong>{resetTarget.email}</strong>.</p>
+          <Field label="New Password">
+            <PasswordInput value={resetPass} onChange={setResetPass} placeholder="At least 8 characters…" />
+          </Field>
+        </Modal>
+      )}
       {pendingDelete && (
         <Modal title="Delete user" onClose={() => setPendingDelete(null)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setPendingDelete(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.removeUser(pendingDelete.id);
+            <button className="primary-btn" type="button" onClick={async () => {
+              const err = await store.removeUser(pendingDelete.id);
               setToast(err ?? `${pendingDelete.name} removed`);
               if (!err) setPendingDelete(null);
             }}>Delete</button>
           </>
         }>
-          <p>Remove {pendingDelete.name} from this workspace? They will no longer be able to sign in on this device.</p>
+          <p>Remove {pendingDelete.name} from this workspace? They will no longer be able to sign in.</p>
         </Modal>
       )}
     </section>
@@ -603,15 +1065,15 @@ export function ApprovalsView({ setToast, openJournal }: { setToast: (msg: strin
           j.preparedBy,
           <StatusBadge status={j.status} />,
           <div className="row-actions" key={j.id}>
-            <IconBtn label={`Review ${j.number}`} onClick={() => { store.setJournal(j.id); openJournal(); setToast(`Opened ${j.number}`); }}><Eye size={16} /></IconBtn>
+            <IconBtn label={`Review ${j.number}`} onClick={async () => { store.setJournal(j.id); openJournal(); setToast(`Opened ${j.number}`); }}><Eye size={16} /></IconBtn>
             {canApprove && (j.status === "Submitted" || j.status === "Amended") && (
-              <IconBtn label={`Approve ${j.number}`} tone="success" onClick={() => {
-                const err = store.approveJournal(j.id);
+              <IconBtn label={`Approve ${j.number}`} tone="success" onClick={async () => {
+                const err = await store.approveJournal(j.id);
                 setToast(err ?? `${j.number} approved`);
               }}><CheckCircle2 size={16} /></IconBtn>
             )}
             {canApprove && j.status === "Submitted" && (
-              <IconBtn label={`Return ${j.number}`} tone="danger" onClick={() => { setReturning(j.id); setComments(j.reviewerComments); }}><RotateCcw size={16} /></IconBtn>
+              <IconBtn label={`Return ${j.number}`} tone="danger" onClick={async () => { setReturning(j.id); setComments(j.reviewerComments); }}><RotateCcw size={16} /></IconBtn>
             )}
           </div>
         ])}
@@ -621,8 +1083,8 @@ export function ApprovalsView({ setToast, openJournal }: { setToast: (msg: strin
         <Modal title="Return journal" onClose={() => setReturning(null)} footer={
           <>
             <button className="secondary-btn" type="button" onClick={() => setReturning(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.returnJournal(comments, returning);
+            <button className="primary-btn" type="button" onClick={async () => {
+              const err = await store.returnJournal(comments, returning);
               setToast(err ?? "Journal returned for correction");
               if (!err) { setReturning(null); setComments(""); }
             }}>Return</button>
@@ -821,7 +1283,7 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
                 <strong>{name}</strong>
                 <p>{hint}</p>
               </div>
-              <button className="secondary-btn" type="button" onClick={() => { run(); setToast(`${name} exported`); }}><FileDown size={16} /> Export</button>
+              <button className="secondary-btn" type="button" onClick={async () => { run(); setToast(`${name} exported`); }}><FileDown size={16} /> Export</button>
             </article>
           ))}
         </div>
@@ -875,14 +1337,26 @@ export function SettingsView({ setToast }: { setToast: (msg: string) => void }) 
         <label className="check-row"><input type="checkbox" checked={s.notifyJournal} onChange={e => store.updateSettings({ notifyJournal: e.target.checked })} /> Notify on journal workflow</label>
         <label className="check-row"><input type="checkbox" checked={s.notifySafety} onChange={e => store.updateSettings({ notifySafety: e.target.checked })} /> Notify on high-risk HSE</label>
         <label className="check-row"><input type="checkbox" checked={s.notifyApprovals} onChange={e => store.updateSettings({ notifyApprovals: e.target.checked })} /> Notify on approvals</label>
+        <p className="subhead">Working days</p>
+        <div className="day-pills">
+          {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map(day => (
+            <label key={day} className={`day-pill ${s.workingDays.includes(day) ? "on" : ""}`}>
+              <input type="checkbox" checked={s.workingDays.includes(day)} onChange={() => {
+                const next = s.workingDays.includes(day) ? s.workingDays.filter(d => d !== day) : [...s.workingDays, day];
+                store.updateSettings({ workingDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].filter(d => next.includes(d)) });
+              }} />
+              {day.slice(0, 3)}
+            </label>
+          ))}
+        </div>
       </div>
       <div className="panel">
         <div className="panel-head"><h2>Workspace</h2></div>
         <Field label="Organization"><input value={store.state.organization.name} onChange={e => store.updateOrganization({ name: e.target.value })} /></Field>
         <Field label="Location"><input value={store.state.organization.location} onChange={e => store.updateOrganization({ location: e.target.value })} /></Field>
-        <p className="hint">Data is stored in this browser (offline-first). Reset restores the Kigali demo project without signing you out.</p>
+        <p className="hint">Records are stored on the server and shared across every device. Reset restores the Kigali demo project without signing you out.</p>
         <div className="toolbar">
-          <button className="secondary-btn" type="button" onClick={() => { store.resetDemo(); setToast("Demo data restored"); }}>Reset demo data</button>
+          <button className="secondary-btn" type="button" onClick={async () => { const err = await store.resetDemo(); setToast(err ?? "Demo data restored"); }}>Reset demo data</button>
         </div>
       </div>
     </section>
@@ -893,7 +1367,7 @@ export function AuditView() {
   return <AuditLogPanel title="Audit trail" hint="Immutable history of logins, account changes, journals, projects and exports." />;
 }
 
-function AuditLogPanel({ title, hint }: { title: string; hint: string }) {
+export function AuditLogPanel({ title, hint }: { title: string; hint: string }) {
   const store = useStore();
   const [q, setQ] = useState("");
   const [action, setAction] = useState("all");
@@ -924,7 +1398,7 @@ function AuditLogPanel({ title, hint }: { title: string; hint: string }) {
           <h2>{title}</h2>
           <p>{hint} Showing {rows.length} of {logs.length} events.</p>
         </div>
-        <button className="secondary-btn" type="button" onClick={() => {
+        <button className="secondary-btn" type="button" onClick={async () => {
           downloadText("activity-log.csv", toCsv(
             ["When", "Actor", "Action", "Entity", "Detail"],
             rows.map(a => [a.at, a.actor, a.action, a.entity, a.detail])
@@ -963,11 +1437,11 @@ export function EvidenceView({ setToast }: { setToast: (msg: string) => void }) 
 
   const onFiles = async (files: FileList | null) => {
     if (!files?.length || !writable) return;
-    const target = journalEditable(store.journal.status) ? store.journal : store.ensureTodayJournal();
+    const target = journalEditable(store.journal.status) ? store.journal : await store.ensureTodayJournal();
     for (const file of Array.from(files)) {
       try {
         const dataUrl = await compressImage(file);
-        const err = store.addRecord("photos", {
+        const err = await store.addRecord("photos", {
           id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           projectId: store.project.id,
           siteId: store.site.id,
@@ -1008,13 +1482,13 @@ export function EvidenceView({ setToast }: { setToast: (msg: string) => void }) 
           const frozen = parent ? !journalEditable(parent.status) : true;
           return (
             <figure key={photo.id}>
-              {photo.dataUrl ? <img className="photo-img" src={photo.dataUrl} alt={photo.caption} /> : <div className={`photo ${photo.category.toLowerCase().split(" ")[0]}`} />}
+              {photo.url || photo.dataUrl ? <img className="photo-img" src={photo.url || photo.dataUrl} alt={photo.caption} /> : <div className={`photo ${photo.category.toLowerCase().split(" ")[0]}`} />}
               <figcaption>
                 <div className="fig-head">
                   <strong>{photo.caption}</strong>
                   {writable && !frozen && (
-                    <IconBtn label={`Delete ${photo.caption}`} tone="danger" onClick={() => {
-                      const err = store.removeRecord("photos", photo.id);
+                    <IconBtn label={`Delete ${photo.caption}`} tone="danger" onClick={async () => {
+                      const err = await store.removeRecord("photos", photo.id);
                       setToast(err ?? "Photo removed");
                     }}><Trash2 size={16} /></IconBtn>
                   )}
@@ -1044,248 +1518,3 @@ export function ResourcesView() {
   );
 }
 
-export function AdminPanel({ setToast }: { setToast: (msg: string) => void }) {
-  const store = useStore();
-  const [tab, setTab] = useState<"overview" | "accounts" | "activity">("accounts");
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<User | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<User | null>(null);
-  const [resetUser, setResetUser] = useState<User | null>(null);
-  const [resetPass, setResetPass] = useState("");
-  const [query, setQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [draft, setDraft] = useState({ name: "", email: "", role: "Organization Admin" as RoleName, phone: "", password: "", projectIds: [] as string[] });
-  const roles = assignableRoles("Super Admin");
-  const logins = lastLoginMap(store.state.auditLogs);
-  const filtered = filterUsers(store.state.users, query, roleFilter, statusFilter);
-  const state = store.state;
-  const highRisk = state.safety.filter(s => s.risk === "High" || s.risk === "Critical" || s.type === "Incident").length;
-  const openNcr = state.quality.filter(q => q.status === "Open").length;
-  const openIssues = state.issues.filter(i => i.status === "Open" || i.status === "Overdue" || i.status === "In progress").length;
-  const pendingJournals = state.journals.filter(j => j.status === "Submitted" || j.status === "Amended").length;
-  const laborHours = state.labor.reduce((sum, r) => sum + r.hours + r.overtime, 0);
-  const recentLogins = state.auditLogs.filter(a => a.action === "Login").slice(0, 6);
-
-  const registerAccount = () => {
-    const err = store.inviteUser({
-      id: uid("user"),
-      name: draft.name.trim(),
-      email: draft.email.trim(),
-      password: draft.password,
-      role: draft.role,
-      title: draft.role,
-      phone: draft.phone,
-      active: true,
-      projectIds: roleNeedsProjectAllocation(draft.role) ? draft.projectIds : undefined
-    });
-    setToast(err ?? `${draft.name} registered`);
-    if (!err) {
-      setOpen(false);
-      setDraft({ name: "", email: "", role: "Organization Admin", phone: "", password: "", projectIds: [] });
-    }
-  };
-
-  const saveUser = () => {
-    if (!editing) return;
-    const err = store.updateUser(editing.id, {
-      name: editing.name.trim(),
-      email: editing.email.trim(),
-      role: editing.role,
-      title: editing.title || editing.role,
-      phone: editing.phone,
-      password: editing.password,
-      active: editing.active,
-      projectIds: roleNeedsProjectAllocation(editing.role) ? editing.projectIds ?? [] : editing.projectIds
-    });
-    setToast(err ?? `${editing.name} updated`);
-    if (!err) setEditing(null);
-  };
-
-  return (
-    <section className="stack-panels">
-      <div className="admin-tabs" role="tablist" aria-label="Admin sections">
-        <button className={`admin-tab ${tab === "overview" ? "active" : ""}`} type="button" onClick={() => setTab("overview")}>System overview</button>
-        <button className={`admin-tab ${tab === "accounts" ? "active" : ""}`} type="button" onClick={() => setTab("accounts")}>Accounts</button>
-        <button className={`admin-tab ${tab === "activity" ? "active" : ""}`} type="button" onClick={() => setTab("activity")}>Activity log</button>
-      </div>
-      {tab === "overview" && (
-        <>
-          <div className="metric-grid">
-            <article className="metric good"><span>Workspace users</span><strong>{state.users.length}</strong></article>
-            <article className="metric"><span>Active accounts</span><strong>{state.users.filter(u => u.active).length}</strong></article>
-            <article className="metric"><span>Projects / sites</span><strong>{state.projects.length} / {state.sites.length}</strong></article>
-            <article className={`metric ${store.online ? "good" : "warn"}`}><span>{store.online ? "Online" : "Offline"}</span><strong>{store.saveState}</strong></article>
-          </div>
-          <div className="panel">
-            <div className="panel-head">
-              <div>
-                <h2>System resources</h2>
-                <p>Live counts across journals, field registers, evidence and plant — Super Admin can inspect the whole workspace from here.</p>
-              </div>
-            </div>
-            <div className="resource-snapshot">
-              <article><span>Journals</span><strong>{state.journals.length}</strong><em>{pendingJournals} in review</em></article>
-              <article><span>Open issues</span><strong>{openIssues}</strong><em>{state.issues.length} total</em></article>
-              <article><span>High-risk HSE</span><strong>{highRisk}</strong><em>{state.safety.length} safety records</em></article>
-              <article><span>Open NCRs</span><strong>{openNcr}</strong><em>{state.quality.length} inspections</em></article>
-              <article><span>Labor hours</span><strong>{laborHours}</strong><em>{state.labor.length} crew logs</em></article>
-              <article><span>Equipment</span><strong>{state.equipment.length}</strong><em>{state.equipment.filter(e => e.status === "Breakdown").length} breakdowns</em></article>
-              <article><span>Materials</span><strong>{state.materials.length}</strong><em>{state.materials.reduce((s, m) => s + m.qtyDelivered, 0)} delivered qty</em></article>
-              <article><span>Photos</span><strong>{state.photos.length}</strong><em>{state.visitors.length} visitors</em></article>
-              <article><span>RFIs / instructions</span><strong>{state.instructions.length}</strong><em>{state.zones.length} zones</em></article>
-            </div>
-          </div>
-          <div className="panel">
-            <div className="panel-head">
-              <div>
-                <h2>Recent sign-ins</h2>
-                <p>Taken from the activity log so you can see who is using the system.</p>
-              </div>
-            </div>
-            <DataTable
-              headers={["When", "User", "Detail"]}
-              rows={recentLogins.map(a => [formatWhen(a.at), a.actor, a.detail])}
-              empty={<EmptyState title="No sign-ins yet" hint="Logins appear here automatically." />}
-            />
-          </div>
-        </>
-      )}
-      {tab === "accounts" && (
-        <div className="panel">
-          <div className="panel-head">
-            <div>
-              <h2>Account management</h2>
-              <p>{filtered.length} of {state.users.length} accounts. Create any role, reset passwords, deactivate or remove users.</p>
-            </div>
-            <div className="toolbar compact">
-              <button className="secondary-btn" type="button" onClick={() => {
-                downloadText("accounts.csv", toCsv(
-                  ["Name", "Email", "Role", "Phone", "Status", "Last login"],
-                  filtered.map(u => [u.name, u.email, u.role, u.phone, u.active ? "Active" : "Deactivated", logins.get(u.name) ?? ""])
-                ));
-              }}><FileDown size={16} /> Export</button>
-              <button className="primary-btn" type="button" onClick={() => { setDraft(d => ({ ...d, projectIds: [store.project.id] })); setOpen(true); }}><UserPlus size={17} /> Create account</button>
-            </div>
-          </div>
-          <div className="filter-bar">
-            <Field label="Search"><input className="filter-input" placeholder="Name, email, phone…" value={query} onChange={e => setQuery(e.target.value)} /></Field>
-            <Field label="Role">
-              <BrandSelect
-                value={roleFilter}
-                onChange={setRoleFilter}
-                options={[{ value: "all", label: "All roles" }, { value: "admins", label: "Admins only" }, ...roles.map(r => ({ value: r, label: r }))]}
-              />
-            </Field>
-            <Field label="Status">
-              <BrandSelect
-                value={statusFilter}
-                onChange={setStatusFilter}
-                options={[{ value: "all", label: "All statuses" }, { value: "active", label: "Active" }, { value: "deactivated", label: "Deactivated" }]}
-              />
-            </Field>
-          </div>
-          <DataTable
-            headers={["Name", "Email", "Role", "Projects", "Phone", "Status", "Last login", ""]}
-            rows={filtered.map(u => [
-              u.name,
-              u.email,
-              u.role,
-              projectAssignmentLabel(u, store.state.projects),
-              u.phone || "—",
-              <StatusBadge status={u.active ? "Active" : "On hold"} />,
-              logins.get(u.name) ? formatWhen(logins.get(u.name) as string) : "Never",
-              <UserActions
-                key={u.id}
-                user={u}
-                setToast={setToast}
-                onEdit={() => setEditing({ ...u })}
-                onDelete={() => setPendingDelete(u)}
-                onReset={() => { setResetUser(u); setResetPass(""); }}
-              />
-            ])}
-            empty={<EmptyState title="No accounts match" hint="Clear search or role/status filters." />}
-          />
-        </div>
-      )}
-      {tab === "activity" && (
-        <AuditLogPanel title="Activity log" hint="Check every login, account change, journal workflow and project edit. Filter by actor, action, entity and date." />
-      )}
-      {open && (
-        <Modal title="Create account" onClose={() => setOpen(false)} footer={
-          <>
-            <button className="secondary-btn" type="button" onClick={() => setOpen(false)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={registerAccount}>Create account</button>
-          </>
-        }>
-          <FormGrid>
-            <Field label="Full name"><input value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></Field>
-            <Field label="Email"><input value={draft.email} onChange={e => setDraft({ ...draft, email: e.target.value })} /></Field>
-            <Field label="Role">
-              <BrandSelect value={draft.role} onChange={value => setDraft({ ...draft, role: value as RoleName })} options={roles.map(r => ({ value: r, label: r }))} />
-            </Field>
-            <Field label="Phone"><input value={draft.phone} onChange={e => setDraft({ ...draft, phone: e.target.value })} /></Field>
-            <Field label="Password"><PasswordInput value={draft.password} onChange={value => setDraft({ ...draft, password: value })} autoComplete="new-password" /></Field>
-          </FormGrid>
-          {roleNeedsProjectAllocation(draft.role) && (
-            <ProjectAssignmentFields projectIds={draft.projectIds} onChange={projectIds => setDraft({ ...draft, projectIds })} />
-          )}
-          <p className="hint">Super Admin can create Organization Admins and every site role. They sign in on this device with the password you set.</p>
-        </Modal>
-      )}
-      {editing && (
-        <Modal title="Edit user" onClose={() => setEditing(null)} footer={
-          <>
-            <button className="secondary-btn" type="button" onClick={() => setEditing(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={saveUser}>Save</button>
-          </>
-        }>
-          <FormGrid>
-            <Field label="Full name"><input value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} /></Field>
-            <Field label="Email"><input value={editing.email} onChange={e => setEditing({ ...editing, email: e.target.value })} /></Field>
-            <Field label="Role">
-              <BrandSelect value={editing.role} onChange={value => setEditing({ ...editing, role: value as RoleName, title: value })} options={roles.map(r => ({ value: r, label: r }))} />
-            </Field>
-            <Field label="Phone"><input value={editing.phone} onChange={e => setEditing({ ...editing, phone: e.target.value })} /></Field>
-            <Field label="Password"><PasswordInput value={editing.password} onChange={value => setEditing({ ...editing, password: value })} autoComplete="new-password" /></Field>
-          </FormGrid>
-          {roleNeedsProjectAllocation(editing.role) && (
-            <ProjectAssignmentFields
-              projectIds={editing.projectIds ?? []}
-              onChange={projectIds => setEditing({ ...editing, projectIds })}
-            />
-          )}
-        </Modal>
-      )}
-      {resetUser && (
-        <Modal title={`Reset password · ${resetUser.name}`} onClose={() => setResetUser(null)} footer={
-          <>
-            <button className="secondary-btn" type="button" onClick={() => setResetUser(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.resetPassword(resetUser.email, resetPass);
-              setToast(err ?? `Password updated for ${resetUser.name}`);
-              if (!err) { setResetUser(null); setResetPass(""); }
-            }}>Save password</button>
-          </>
-        }>
-          <p className="hint">{resetUser.email}{resetUser.active ? "" : " · this account is deactivated, but Super Admin can still set a new password."}</p>
-          <Field label="New password"><PasswordInput value={resetPass} onChange={setResetPass} autoComplete="new-password" /></Field>
-        </Modal>
-      )}
-      {pendingDelete && (
-        <Modal title="Delete user" onClose={() => setPendingDelete(null)} footer={
-          <>
-            <button className="secondary-btn" type="button" onClick={() => setPendingDelete(null)}>Cancel</button>
-            <button className="primary-btn" type="button" onClick={() => {
-              const err = store.removeUser(pendingDelete.id);
-              setToast(err ?? `${pendingDelete.name} removed`);
-              if (!err) setPendingDelete(null);
-            }}>Delete</button>
-          </>
-        }>
-          <p>Remove {pendingDelete.name} from this workspace? They will no longer be able to sign in on this device.</p>
-        </Modal>
-      )}
-    </section>
-  );
-}

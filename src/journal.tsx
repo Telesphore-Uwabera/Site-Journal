@@ -81,7 +81,7 @@ function JournalHistory({ setToast, openJournal }: { setToast: (msg: string) => 
           <h2>Journal history</h2>
           <p>{rows.length} entries for {store.project.name}. Open any day to continue the record.</p>
         </div>
-        <button className="primary-btn" type="button" onClick={() => { store.ensureTodayJournal(); openJournal(); setToast("Today's journal is ready"); }}>Open today's journal</button>
+        <button className="primary-btn" type="button" onClick={() => { void store.ensureTodayJournal().then(() => { openJournal(); setToast("Today's journal is ready"); }); }}>Open today's journal</button>
       </div>
       <div className="toolbar">
         <Field label="Status">
@@ -153,9 +153,8 @@ function JournalEditor({ setToast }: { setToast: (msg: string) => void }) {
   });
   const activeSection = roleSteps.some(([id]) => id === section) ? section : (roleSteps[0]?.[0] ?? "summary");
 
-  const run = (fn: () => string | null, ok: string) => {
-    const err = fn();
-    setToast(err ?? ok);
+  const run = (fn: () => Promise<string | null>, ok: string) => {
+    void fn().then(err => setToast(err ?? ok));
   };
 
   return (
@@ -300,7 +299,7 @@ function EvidenceSection({ locked, setToast }: { locked: boolean; setToast: (msg
     for (const file of Array.from(files)) {
       try {
         const dataUrl = await compressImage(file);
-        const err = store.addRecord("photos", {
+        const err = await store.addRecord("photos", {
           id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           projectId: store.project.id,
           siteId: store.site.id,
@@ -332,14 +331,13 @@ function EvidenceSection({ locked, setToast }: { locked: boolean; setToast: (msg
       <div className="photo-grid">
         {photos.map(photo => (
           <figure key={photo.id}>
-            {photo.dataUrl ? <img className="photo-img" src={photo.dataUrl} alt={photo.caption} /> : <div className={`photo ${photo.category.toLowerCase().split(" ")[0]}`} />}
+            {photo.url || photo.dataUrl ? <img className="photo-img" src={photo.url || photo.dataUrl} alt={photo.caption} /> : <div className={`photo ${photo.category.toLowerCase().split(" ")[0]}`} />}
             <figcaption>
               <div className="fig-head">
                 <strong>{photo.caption}</strong>
                 {!locked && (
                   <IconBtn label={`Delete ${photo.caption}`} tone="danger" onClick={() => {
-                    const err = store.removeRecord("photos", photo.id);
-                    if (err) setToast(err);
+                    void store.removeRecord("photos", photo.id).then(err => { if (err) setToast(err); });
                   }}><Trash2 size={16} /></IconBtn>
                 )}
               </div>

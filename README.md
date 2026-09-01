@@ -64,39 +64,116 @@ A journal entry should answer: What happened? Where? When? Who was involved? How
 
 ## 3. Users, Roles & Permissions
 
-| Role | Main responsibilities | Typical permissions |
-| --- | --- | --- |
-| Platform Super Admin | Operate the SaaS platform | All tenants, plans, system settings, audit and support |
-| Organization Admin | Manage company users/projects | Create projects, invite users, configure roles |
-| Project Owner/Client | Project oversight | View reports, approve selected records, issue instructions |
-| Project Manager | Overall project management | Full project access, review/approve, reporting |
-| Site Engineer | Technical site records | Create journals, activities, inspections, instructions |
-| Site Supervisor | Daily field operations | Create/edit field records, photos, labor, equipment |
-| Foreman | Crew and activity reporting | Record labor, activities, quantities and notes |
-| Quantity Surveyor | Quantities/cost evidence | View/export quantities, materials, progress |
-| HSE Officer | Health/safety | Incidents, near misses, inspections, corrective actions |
-| Quality Engineer | Quality control | Inspections, tests, defects, NCRs |
-| Architect/Consultant | Technical oversight | Review, comment, inspect and approve relevant records |
-| Contractor/Subcontractor | Package execution | Report work, labor, materials and issues for assigned scope |
-| Worker | Limited field participation | Assigned tasks, toolbox acknowledgement, selected submissions |
-| Auditor/Read-only | Independent review | Read-only access to permitted records and audit history |
+The application organizes all users across **6 functional authority levels** and **14 specialized roles**:
 
+### 3.1 Role & Authority Level Matrix
 
-### 3.1 Permission Model
-Use role-based access control combined with project-level and site/zone-level permissions. A user may have different roles on different projects. Sensitive HSE, personnel or commercial information should be restricted by permission.
-- View
-- Create
-- Edit
-- Delete/void
-- Submit for review
-- Approve
-- Reject/return
-- Export
-- Manage users
-- Manage project settings
-- View audit trail
+| Level | Role | Demo Account | Primary Responsibilities & Functions | Project Visibility | Write Records | Approve Journals | Route / Endpoint |
+| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| **L1** | **Super Admin** | `superadmin@sitejournal.dev` | Platform health, tenant ops, security auditing, developer tools, provisions Org Admins | Platform-wide | No | No | `/super-admin/#health` |
+| **L2** | **Organization Admin** | `admin@sitejournal.local` | Corporate governance, project & site creation, team invitations, company settings | All Projects | Yes | Yes (All Stages) | `/admin/#dashboard` |
+| **L3** | **Project Manager** | `pm@sitejournal.local` | Project execution lead, schedule & delay resolution, final sign-off, team allocations | Allocated | Yes | Yes (Final Stage) | `/project-manager/#dashboard` |
+| **L3** | **Site Engineer** | `engineer@sitejournal.local` | Technical supervision, 1st-stage review, RFIs/instructions, QA tests, material verification | Allocated | Yes | Yes (Stage 1) | `/site-engineer/#dashboard` |
+| **L3** | **Project Owner / Client** | `client@sitejournal.local` | Client governance, milestone progress tracking, final sign-off, read-only field registers | Allocated | No | Yes (Final Sign-off) | `/client/#dashboard` |
+| **L3** | **Architect / Consultant** | *(Invite via Team)* | Design compliance, architectural specifications, RFI responses, consultant approvals | Allocated | No | Yes (Consultant) | `/consultant/#dashboard` |
+| **L4** | **Site Supervisor** | `supervisor@sitejournal.local` | Daily journal diary lead, logs activities, labor, plant, safety, weather, submits journal | Allocated | Yes | No (Submit only) | `/site-supervisor/#dashboard` |
+| **L4** | **Foreman** | *(Invite via Team)* | Crew workforce logging, work hours, overtime, equipment usage, material consumption | Allocated | Yes | No | `/foreman/#dashboard` |
+| **L4** | **Contractor / Sub** | *(Invite via Team)* | Trade package reporting, labor headcounts, plant hours, installed quantities | Allocated | Yes | No | `/subcontractor/#dashboard` |
+| **L4** | **Worker** | *(Invite via Team)* | Field personnel shift info, active work package notices, safety toolbox talks | Allocated | No | No | `/worker/#dashboard` |
+| **L5** | **HSE Officer** | `hse@sitejournal.local` | Health & safety governance, toolbox talks, incident reports, PPE & visitor logs | Allocated | Yes | No | `/hse-officer/#dashboard` |
+| **L5** | **Quality Engineer** | `quality@sitejournal.local` | Quality assurance, inspection pass/fail, defect tracking, Non-Conformance Reports (NCRs) | Allocated | Yes | No | `/quality-engineer/#dashboard` |
+| **L5** | **Quantity Surveyor** | *(Invite via Team)* | Installed quantity audits, target variance analysis, material reconciliations, reports | Allocated | Yes | No | `/quantity-surveyor/#dashboard` |
+| **L6** | **Auditor / Read-only** | *(Invite via Team)* | Independent compliance review, immutable audit trail verification, data exports | Allocated | No | No | `/auditor/#dashboard` |
 
-### 3.2 Role flow charts (implemented app)
+*Note: All demo accounts use the standard password **`SiteJournal2026!`**.*
+
+### 3.2 Detailed Functional Breakdown by Role
+
+#### 1. Platform Super Admin (`/super-admin/`)
+- **Operations & Security:** Monitors database connections, active user sessions, failed login attempts (locked accounts), and error logs.
+- **Admin Provisioning:** Creates, activates, deactivates, and resets Organization Admins.
+- **System Maintenance:** Triggers demo database resets and inspects immutable system activity logs.
+- **Endpoints:** `#health`, `#admins`, `#security`, `#workspace`, `#support`, `#activity`.
+
+#### 2. Organization Admin (`/admin/`)
+- **Project Setup:** Creates and configures projects, contract details, site locations, and work zones.
+- **Team Management:** Invites new staff, assigns any company role, and sets project access boundaries.
+- **Approvals & Governance:** Can review and approve daily journals at any workflow stage (Stage 1 and Final).
+- **Workspace Settings:** Configures daily journal submission deadlines, approval policies (single vs. two-level), and working days.
+- **Endpoints:** Full access across all 18 views (`#dashboard`, `#projects`, `#approvals`, `#team`, `#settings`, `#audit`, etc.).
+
+#### 3. Project Manager (`/project-manager/`)
+- **Delivery Control Desk:** Real-time visibility into journal compliance %, pending approvals, schedule delays, and critical safety/quality items.
+- **Approvals & Sign-off:** Grants final approval and locking on submitted daily site journals.
+- **Issue & Delay Management:** Logs and assigns delay causes (weather, material shortage, equipment breakdown, design hold) and tracks lost work hours.
+- **Team Allocation:** Assigns Site Supervisors and Foremen to projects.
+- **Endpoints:** `#dashboard`, `#projects`, `#approvals`, `#issues`, `#instructions`, `#reports`, `#team`, `#audit`.
+
+#### 4. Site Engineer (`/site-engineer/`)
+- **Technical Review (Stage 1):** Performs first-line technical verification of submitted daily site journals before escalation to the PM.
+- **Technical Registers:** Manages RFIs / Site Instructions, responses, QA inspections, and material deliveries.
+- **Activities & Progress:** Records and verifies completed work packages against planned target quantities.
+- **Endpoints:** `#dashboard`, `#projects`, `#journal`, `#history`, `#activities`, `#resources`, `#materials`, `#quality`, `#instructions`, `#issues`, `#evidence`, `#approvals`, `#reports`.
+
+#### 5. Project Owner / Client (`/client/`)
+- **Governance & Monitoring:** Executive summary of overall project progress %, active milestone delays, and audited daily journals.
+- **Client Sign-off:** Can provide final client-level approval on daily site diaries.
+- **Evidence Inspection:** Browses high-resolution, timestamped photo evidence and site diary history.
+- **Endpoints:** `#dashboard`, `#projects`, `#history`, `#instructions`, `#issues`, `#evidence`, `#approvals`, `#reports`.
+
+#### 6. Site Supervisor (`/site-supervisor/`)
+- **Daily Site Diary Execution:** Runs the primary daily journal (`#journal`), logs shift weather, narrative summary, workforce counts, and photos.
+- **Activity Logging:** Records daily installed quantities with standard work package tags and variance calculation.
+- **Submission:** Submits the completed daily journal for engineering and management approval upon shift completion.
+- **Endpoints:** `#dashboard`, `#journal`, `#history`, `#activities`, `#resources`, `#materials`, `#safety`, `#visitors`, `#issues`, `#evidence`.
+
+#### 7. HSE Officer (`/hse-officer/`)
+- **Safety Control Center:** Logs toolbox talks, site safety observations, near misses, and safety stoppage incidents.
+- **Visitor Induction & PPE:** Manages the visitor access log, ensuring mandatory PPE and safety inductions are recorded.
+- **Safety Reporting:** Generates safety compliance summaries and tracks corrective actions.
+- **Endpoints:** `#dashboard`, `#journal`, `#history`, `#safety`, `#visitors`, `#issues`, `#evidence`, `#reports`.
+
+#### 8. Quality Engineer (`/quality-engineer/`)
+- **Quality Control & Testing:** Logs QA/QC inspections, material tests (concrete slump, compaction, tensile tests), and pass/fail results.
+- **Non-Conformance Reports (NCRs):** Issues NCR tickets with drawing references, defect descriptions, and required corrective actions.
+- **Endpoints:** `#dashboard`, `#journal`, `#history`, `#quality`, `#issues`, `#evidence`, `#reports`.
+
+#### 9. Quantity Surveyor (`/quantity-surveyor/`)
+- **Commercial & Quantity Audits:** Tracks installed quantities against planned targets, unit rates, and delivery note receipts.
+- **Material Reconciliation:** Verifies quantities delivered, used on site, stored, or rejected.
+- **Endpoints:** `#dashboard`, `#journal`, `#history`, `#activities`, `#materials`, `#reports`.
+
+#### 10. Architect / Consultant (`/consultant/`)
+- **Design & Technical Review:** Reviews quality records, responds to RFIs and contractor technical queries, and provides consultant sign-off.
+- **Endpoints:** `#dashboard`, `#projects`, `#history`, `#quality`, `#instructions`, `#issues`, `#evidence`, `#approvals`, `#reports`.
+
+#### 11. Contractor / Subcontractor (`/subcontractor/`)
+- **Package Reporting:** Enters daily trade labor headcount, overtime hours, machinery utilization, and installed work package output.
+- **Endpoints:** `#dashboard`, `#journal`, `#history`, `#activities`, `#resources`, `#materials`, `#issues`, `#evidence`.
+
+#### 12. Foreman (`/foreman/`)
+- **Field Crew Capture:** Logs labor attendance by trade/contractor, equipment operating & idle hours, and material usage.
+- **Endpoints:** `#dashboard`, `#journal`, `#history`, `#activities`, `#resources`, `#materials`, `#issues`.
+
+#### 13. Worker (`/worker/`)
+- **Field Transparency:** Read-only view of today's active journal, shift hours, and safety notices.
+- **Endpoints:** `#dashboard`, `#journal`, `#safety`.
+
+#### 14. Auditor / Read-Only (`/auditor/`)
+- **Independent Inspection:** Complete read-only access to all historic daily journals, statistical reports, and the immutable system audit trail.
+- **Endpoints:** `#dashboard`, `#history`, `#reports`, `#audit`.
+
+---
+
+### 3.3 Authentication & Password Self-Service
+
+- **Self-Service Password Reset:** Users can click **"Forgot your password?"** on the login screen to receive a secure, time-limited reset token and set a new password without administrator intervention.
+- **Admin Password Controls:** Organization Admins and Project Managers can also directly set temporary passwords or generate one-click reset links from the Team Management panel (`#team`).
+- **Account Lockout:** Accounts are temporarily locked after 5 consecutive failed login attempts to prevent brute-force attacks.
+
+---
+
+### 3.4 Role Flow Charts
 
 These charts match the current Site Journal build: local login, role-filtered navigation, journal workflow, and Super Admin control of Organization Admins.
 

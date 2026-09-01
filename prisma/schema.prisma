@@ -1,0 +1,377 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id       String @id @map("_id")
+  name     String
+  location String @default("")
+}
+
+model User {
+  id                 String          @id @map("_id")
+  name               String
+  email              String          @unique
+  passwordHash       String
+  role               String
+  title              String          @default("")
+  phone              String          @default("")
+  active             Boolean         @default(true)
+  mustChangePassword Boolean         @default(false)
+  lastLoginAt        String          @default("")
+  failedLogins       Int             @default(0)
+  lockedUntil        String          @default("")
+  createdAt          DateTime        @default(now())
+  sessions           Session[]
+  memberships        ProjectMember[]
+  notifications      Notification[]
+}
+
+model Session {
+  id        String   @id @map("_id")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  ip        String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model ProjectMember {
+  id        String  @id @default(uuid()) @map("_id")
+  userId    String
+  projectId String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+}
+
+model Project {
+  id          String          @id @map("_id")
+  name        String
+  code        String
+  client      String          @default("")
+  contractor  String          @default("")
+  consultant  String          @default("")
+  location    String          @default("")
+  contractNo  String          @default("")
+  startDate   String          @default("")
+  endDate     String          @default("")
+  status      String          @default("Active")
+  timezone    String          @default("Africa/Kigali")
+  description String          @default("")
+  progress    Int             @default(0)
+  members     ProjectMember[]
+  sites       Site[]
+  journals    Journal[]
+}
+
+model Site {
+  id        String    @id @map("_id")
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  location  String    @default("")
+  zones     Zone[]
+  journals  Journal[]
+}
+
+model Zone {
+  id     String @id @map("_id")
+  siteId String
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name   String
+}
+
+model Settings {
+  id              String  @id @map("_id")
+  journalDeadline String  @default("18:00")
+  approvalPolicy  String  @default("two-level")
+  requirePhotos   Boolean @default(true)
+  requireWeather  Boolean @default(true)
+  requireActivity Boolean @default(true)
+  workingDays     String  @default("[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\"]")
+  theme           String  @default("light")
+  language        String  @default("en")
+  notifyJournal   Boolean @default(true)
+  notifySafety    Boolean @default(true)
+  notifyApprovals Boolean @default(true)
+}
+
+model Journal {
+  id                 String            @id @map("_id")
+  number             String
+  projectId          String
+  siteId             String
+  project            Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  site               Site              @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date               String
+  shift              String            @default("Day")
+  status             String            @default("Draft")
+  reviewStage        String            @default("none")
+  preparedBy         String            @default("")
+  supervisor         String            @default("")
+  weather            String            @default("{}")
+  summary            String            @default("")
+  achievements       String            @default("")
+  problems           String            @default("")
+  safetySummary      String            @default("")
+  qualitySummary     String            @default("")
+  progressSummary    String            @default("")
+  decisions          String            @default("")
+  attention          String            @default("")
+  reviewerComments   String            @default("")
+  amendmentReason    String            @default("")
+  createdAt          String
+  updatedAt          String
+  submittedAt        String            @default("")
+  reviewedAt         String            @default("")
+  approvedAt         String            @default("")
+  approvedBy         String            @default("")
+  engineerApprovedAt String            @default("")
+  engineerApprovedBy String            @default("")
+  version            Int               @default(1)
+  snapshots          JournalSnapshot[]
+  activities         Activity[]
+  labor              LaborRecord[]
+  equipment          EquipmentLog[]
+  materials          MaterialRecord[]
+  safety             SafetyRecord[]
+  quality            QualityRecord[]
+  visitors           Visitor[]
+  instructions       Instruction[]
+  issues             Issue[]
+  photos             Photo[]
+
+  @@index([projectId, siteId, date])
+}
+
+model JournalSnapshot {
+  id        String  @id @map("_id")
+  journalId String
+  journal   Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  version   Int
+  status    String
+  payload   String
+  reason    String  @default("")
+  actor     String
+  createdAt String
+}
+
+model Activity {
+  id          String  @id @map("_id")
+  projectId   String
+  siteId      String
+  journalId   String
+  journal     Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  name        String  @default("")
+  workPackage String  @default("")
+  location    String  @default("")
+  description String  @default("")
+  startTime   String  @default("")
+  endTime     String  @default("")
+  quantity    Float   @default(0)
+  unit        String  @default("")
+  planned     Float   @default(0)
+  crew        String  @default("")
+  owner       String  @default("")
+  status      String  @default("In progress")
+  notes       String  @default("")
+}
+
+model LaborRecord {
+  id          String  @id @map("_id")
+  projectId   String
+  siteId      String
+  journalId   String
+  journal     Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  company     String  @default("")
+  trade       String  @default("")
+  workers     Float   @default(0)
+  supervisors Float   @default(0)
+  hours       Float   @default(0)
+  overtime    Float   @default(0)
+  shift       String  @default("Day")
+  workArea    String  @default("")
+  activity    String  @default("")
+  notes       String  @default("")
+}
+
+model EquipmentLog {
+  id             String  @id @map("_id")
+  projectId      String
+  siteId         String
+  journalId      String
+  journal        Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  name           String  @default("")
+  assetId        String  @default("")
+  owner          String  @default("")
+  operator       String  @default("")
+  location       String  @default("")
+  operatingHours Float   @default(0)
+  idleHours      Float   @default(0)
+  downtime       Float   @default(0)
+  downtimeReason String  @default("")
+  fuel           String  @default("")
+  status         String  @default("In use")
+  notes          String  @default("")
+}
+
+model MaterialRecord {
+  id            String  @id @map("_id")
+  projectId     String
+  siteId        String
+  journalId     String
+  journal       Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  name          String  @default("")
+  specification String  @default("")
+  supplier      String  @default("")
+  deliveryNote  String  @default("")
+  vehicle       String  @default("")
+  qtyDelivered  Float   @default(0)
+  qtyAccepted   Float   @default(0)
+  qtyRejected   Float   @default(0)
+  unit          String  @default("")
+  rejectReason  String  @default("")
+  storage       String  @default("")
+  qtyUsed       Float   @default(0)
+  remaining     Float   @default(0)
+  notes         String  @default("")
+}
+
+model SafetyRecord {
+  id        String  @id @map("_id")
+  projectId String
+  siteId    String
+  journalId String
+  journal   Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  type      String  @default("Observation")
+  title     String  @default("")
+  location  String  @default("")
+  risk      String  @default("Medium")
+  people    String  @default("")
+  action    String  @default("")
+  owner     String  @default("")
+  dueDate   String  @default("")
+  status    String  @default("Open")
+  notes     String  @default("")
+}
+
+model QualityRecord {
+  id        String  @id @map("_id")
+  projectId String
+  siteId    String
+  journalId String
+  journal   Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  type      String  @default("")
+  reference String  @default("")
+  location  String  @default("")
+  inspector String  @default("")
+  result    String  @default("Pass")
+  drawing   String  @default("")
+  comments  String  @default("")
+  ncr       String  @default("")
+  action    String  @default("")
+  status    String  @default("Open")
+}
+
+model Visitor {
+  id           String  @id @map("_id")
+  projectId    String
+  siteId       String
+  journalId    String
+  journal      Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  name         String  @default("")
+  organization String  @default("")
+  purpose      String  @default("")
+  host         String  @default("")
+  timeIn       String  @default("")
+  timeOut      String  @default("")
+  induction    Boolean @default(true)
+  ppe          Boolean @default(true)
+  accessArea   String  @default("")
+  notes        String  @default("")
+}
+
+model Instruction {
+  id         String  @id @map("_id")
+  projectId  String
+  siteId     String
+  journalId  String
+  journal    Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  number     String  @default("")
+  kind       String  @default("RFI")
+  subject    String  @default("")
+  issuedBy   String  @default("")
+  receivedBy String  @default("")
+  location   String  @default("")
+  priority   String  @default("Medium")
+  dueDate    String  @default("")
+  detail     String  @default("")
+  response   String  @default("")
+  status     String  @default("Open")
+}
+
+model Issue {
+  id          String  @id @map("_id")
+  projectId   String
+  siteId      String
+  journalId   String
+  journal     Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  number      String  @default("")
+  category    String  @default("Other")
+  title       String  @default("")
+  location    String  @default("")
+  cause       String  @default("")
+  responsible String  @default("")
+  lostHours   Float   @default(0)
+  impact      String  @default("")
+  action      String  @default("")
+  owner       String  @default("")
+  dueDate     String  @default("")
+  status      String  @default("Open")
+  notes       String  @default("")
+}
+
+model Photo {
+  id        String  @id @map("_id")
+  projectId String
+  siteId    String
+  journalId String
+  journal   Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  caption   String  @default("")
+  category  String  @default("Progress")
+  takenBy   String  @default("")
+  takenAt   String  @default("")
+  location  String  @default("")
+  fileName  String  @default("")
+}
+
+model Notification {
+  id        String  @id @map("_id")
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  createdAt String
+  read      Boolean @default(false)
+  view      String  @default("dashboard")
+  recordId  String  @default("")
+}
+
+model AuditEvent {
+  id     String @id @map("_id")
+  at     String
+  actor  String
+  action String
+  entity String
+  detail String
+  before String @default("")
+  after  String @default("")
+}

@@ -17,7 +17,12 @@ export type View =
   | "team"
   | "settings"
   | "audit"
-  | "admin";
+  | "health"
+  | "admins"
+  | "security"
+  | "workspace"
+  | "support"
+  | "activity";
 
 export type JournalStatus = "Draft" | "Submitted" | "Returned" | "Approved" | "Locked" | "Amended" | "Voided";
 export type Shift = "Day" | "Night" | "Other";
@@ -58,13 +63,16 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  password: string;
+  password?: string;
   role: RoleName;
   title: string;
   phone: string;
   active: boolean;
-  /** Projects this person is allocated to. Used for Site Supervisor and Foreman. */
   projectIds?: string[];
+  mustChangePassword?: boolean;
+  lastLoginAt?: string;
+  failedLogins?: number;
+  lockedUntil?: string;
 }
 
 export interface Project {
@@ -135,6 +143,9 @@ export interface Journal {
   approvedAt?: string;
   approvedBy?: string;
   version: number;
+  reviewStage?: "none" | "engineer" | "manager";
+  engineerApprovedBy?: string;
+  engineerApprovedAt?: string;
 }
 
 export interface Activity {
@@ -314,6 +325,7 @@ export interface Photo {
   takenAt: string;
   location: string;
   dataUrl?: string;
+  url?: string;
 }
 
 export interface NotificationItem {
