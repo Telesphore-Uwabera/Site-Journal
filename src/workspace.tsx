@@ -1105,17 +1105,47 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
   const pid = store.project.id;
   const state = store.state;
   const [projectFilter, setProjectFilter] = useState(platform ? "all" : pid);
+  const [siteFilter, setSiteFilter]       = useState("all");
+  const [statusFilter, setStatusFilter]   = useState("all");
+  const [shiftFilter, setShiftFilter]     = useState("all");
   const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [to, setTo]     = useState("");
   const [pdfBusy, setPdfBusy] = useState(false);
   const statsRef = useRef<HTMLDivElement>(null);
+
+  // Reset site filter when project changes
+  const handleProjectChange = (v: string) => { setProjectFilter(v); setSiteFilter("all"); };
+
+  const clearFilters = () => {
+    setProjectFilter(platform ? "all" : pid);
+    setSiteFilter("all");
+    setStatusFilter("all");
+    setShiftFilter("all");
+    setFrom("");
+    setTo("");
+  };
+
+  const hasFilters = (platform ? projectFilter !== "all" : false)
+    || siteFilter !== "all" || statusFilter !== "all" || shiftFilter !== "all" || !!from || !!to;
+
+  // Sites available for the selected project filter
+  const siteOptions = state.sites.filter(s =>
+    projectFilter === "all" ? true : s.projectId === projectFilter
+  );
 
   const stats = useMemo(() => {
     const projectOk = (projectId: string) => {
       if (!platform) return projectId === pid;
       return projectFilter === "all" || projectId === projectFilter;
     };
-    const journals = state.journals.filter(j => projectOk(j.projectId) && inDateRange(j.date, from, to));
+    const siteOk   = (siteId: string)    => siteFilter   === "all" || siteId   === siteFilter;
+    const journals = state.journals.filter(j =>
+      projectOk(j.projectId) &&
+      siteOk(j.siteId) &&
+      inDateRange(j.date, from, to) &&
+      (statusFilter === "all" || j.status === statusFilter) &&
+      (shiftFilter  === "all" || j.shift  === shiftFilter)
+    );
     const journalIds = new Set(journals.map(j => j.id));
     const dated = (journalId: string) => journalIds.has(journalId);
     const issues    = state.issues.filter(r => projectOk(r.projectId) && dated(r.journalId));
@@ -1169,7 +1199,7 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
       activityBars:tally(activities, a => a.status).slice(0, 6),
       materialBars:sumBy(materials, m => m.name.slice(0,20), m => m.qtyDelivered).slice(0, 8)
     };
-  }, [platform, pid, state, projectFilter, from, to]);
+  }, [platform, pid, state, projectFilter, siteFilter, statusFilter, shiftFilter, from, to]);
 
   // ── PDF export ──────────────────────────────────────────────
   const exportPdf = async () => {
@@ -1344,13 +1374,54 @@ export function ReportsView({ setToast }: { setToast: (msg: string) => void }) {
             <Field label="Project">
               <BrandSelect
                 value={projectFilter}
-                onChange={setProjectFilter}
+                onChange={handleProjectChange}
                 options={[{ value: "all", label: "All projects" }, ...state.projects.map(p => ({ value: p.id, label: p.name }))]}
               />
             </Field>
           )}
+          <Field label="Site">
+            <BrandSelect
+              value={siteFilter}
+              onChange={setSiteFilter}
+              options={[{ value: "all", label: "All sites" }, ...siteOptions.map(s => ({ value: s.id, label: s.name }))]}
+            />
+          </Field>
+          <Field label="Journal status">
+            <BrandSelect
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: "all", label: "All statuses" },
+                { value: "Draft", label: "Draft" },
+                { value: "Submitted", label: "Submitted" },
+                { value: "Returned", label: "Returned" },
+                { value: "Amended", label: "Amended" },
+                { value: "Approved", label: "Approved" },
+                { value: "Locked", label: "Locked" },
+                { value: "Voided", label: "Voided" }
+              ]}
+            />
+          </Field>
+          <Field label="Shift">
+            <BrandSelect
+              value={shiftFilter}
+              onChange={setShiftFilter}
+              options={[
+                { value: "all", label: "All shifts" },
+                { value: "Day", label: "Day" },
+                { value: "Night", label: "Night" }
+              ]}
+            />
+          </Field>
           <Field label="From"><input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
           <Field label="To"><input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
+          {hasFilters && (
+            <Field label=" ">
+              <button className="secondary-btn" type="button" onClick={clearFilters} title="Clear all filters">
+                <RotateCcw size={14} /> Clear
+              </button>
+            </Field>
+          )}
         </div>
         <div ref={statsRef}>
           <div className="chart-grid">
