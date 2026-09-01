@@ -267,7 +267,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const user = state.users.find(u => u.id === state.sessionUserId) ?? null;
 
   const apiStore = useMemo<StoreApi>(() => {
-    const visibleProjects = projectsForUser(user, state.projects);
+    const visibleProjects = projectsForUser(user, state?.projects ?? []);
     const unassigned = Boolean(user && roleNeedsProjectAllocation(user.role) && !visibleProjects.length);
     const fallbackProject: Project = { id: "unassigned", name: "No project allocated", code: "", client: "", contractor: "", consultant: "", location: "", contractNo: "", startDate: "", endDate: "", status: "On hold", timezone: "Africa/Kigali", description: "", progress: 0 };
     const project = unassigned
