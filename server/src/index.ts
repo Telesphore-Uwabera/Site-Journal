@@ -262,6 +262,8 @@ export async function createApp() {
       console.error("Login failed", error);
       return fail(res, 500, "Could not sign in. Try again.");
     }
+  });
+
   const resetTokens = new Map<string, { userId: string; email: string; expiresAt: number }>();
 
   app.post("/api/auth/forgot-password", async (req, res) => {
