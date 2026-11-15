@@ -332,105 +332,46 @@ export function Dashboard({ onNavigate }: { onNavigate?: (view: any) => void }) 
     }
   };
 
-  // Quick Action Endpoints by Role
-  const renderQuickActions = () => {
-    if (!onNavigate) return null;
-    const actions: Array<{ view: string; label: string; icon: any; badge?: number }> = [];
-
-    if (role === "Project Manager" || role === "Organization Admin") {
-      actions.push(
-        { view: "approvals", label: "Approvals", icon: LockKeyhole, badge: pendingApprovals },
-        { view: "issues", label: "Issues & Delays", icon: AlertTriangle, badge: openIssues.length },
-        { view: "instructions", label: "RFIs & Instructions", icon: FileText, badge: openRFIs.length },
-        { view: "projects", label: "Projects & Sites", icon: Building2 },
-        { view: "reports", label: "Statistics & Reports", icon: BarChart3 },
-        { view: "team", label: "Team & Roles", icon: UsersRound }
-      );
-    } else if (role === "Site Engineer") {
-      actions.push(
-        { view: "approvals", label: "Technical Approvals", icon: LockKeyhole, badge: pendingApprovals },
-        { view: "quality", label: "Quality & Tests", icon: CheckCircle2, badge: ncrs.length },
-        { view: "instructions", label: "RFIs / Instructions", icon: FileText, badge: openRFIs.length },
-        { view: "activities", label: "Site Activities", icon: CalendarDays },
-        { view: "materials", label: "Material Deliveries", icon: PackageCheck }
-      );
-    } else if (role === "Site Supervisor") {
-      actions.push(
-        { view: "journal", label: "Today's Journal", icon: ClipboardCheck },
-        { view: "activities", label: "Log Activities", icon: CalendarDays },
-        { view: "resources", label: "Labor & Plant", icon: HardHat },
-        { view: "safety", label: "Safety Records", icon: ShieldCheck, badge: highRisk.length },
-        { view: "evidence", label: "Evidence Vault", icon: Camera }
-      );
-    } else if (role === "HSE Officer") {
-      actions.push(
-        { view: "safety", label: "Safety Register", icon: ShieldCheck, badge: highRisk.length },
-        { view: "visitors", label: "Visitors & Induction", icon: MapPinned },
-        { view: "issues", label: "Safety Delays", icon: AlertTriangle },
-        { view: "evidence", label: "Safety Photos", icon: Camera },
-        { view: "reports", label: "HSE Reports", icon: BarChart3 }
-      );
-    } else if (role === "Quality Engineer") {
-      actions.push(
-        { view: "quality", label: "Quality Register", icon: CheckCircle2, badge: ncrs.length },
-        { view: "materials", label: "Material QC", icon: PackageCheck },
-        { view: "issues", label: "NCR Issues", icon: AlertTriangle },
-        { view: "evidence", label: "Inspection Photos", icon: Camera },
-        { view: "reports", label: "QA Reports", icon: BarChart3 }
-      );
-    } else if (role === "Project Owner / Client") {
-      actions.push(
-        { view: "approvals", label: "Client Approvals", icon: LockKeyhole, badge: pendingApprovals },
-        { view: "projects", label: "Project Overview", icon: Building2 },
-        { view: "reports", label: "Executive Reports", icon: BarChart3 },
-        { view: "history", label: "Journal Diary", icon: History },
-        { view: "evidence", label: "Photo Evidence", icon: Camera }
-      );
-    }
-
-    if (!actions.length) return null;
-
-    return (
-      <div className="dash-quick-actions">
-        <span className="dash-quick-label">Quick Endpoints:</span>
-        <div className="dash-quick-buttons">
-          {actions.map(act => {
-            const Icon = act.icon;
-            return (
-              <button
-                key={act.view}
-                type="button"
-                className="dash-quick-btn"
-                onClick={() => onNavigate(act.view)}
-              >
-                <Icon size={14} />
-                <span>{act.label}</span>
-                {typeof act.badge === "number" && act.badge > 0 && (
-                  <span className="dash-quick-badge">{act.badge}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
-  };
-
   const metrics = getMetrics();
+  const totalLostHours = openIssues.reduce((s, i) => s + i.lostHours, 0);
+  const todaySafety  = state.safety.filter(s => s.journalId === journal.id);
+  const todayQuality = state.quality.filter(s => s.journalId === journal.id);
+  const todayMaterials = state.materials.filter(m => m.journalId === journal.id);
+  const greeting = (() => {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning";
+    if (h < 17) return "Good afternoon";
+    return "Good evening";
+  })();
 
   return (
     <section className="dash-wrapper">
-      {/* ── Role Banner & Quick Action Bar ── */}
-      <div className="dash-hero">
-        <div className="dash-hero-text">
-          <div className="dash-role-tag">{role} Control Desk</div>
-          <h2>{project.name} · {store.site.name}</h2>
-          <p className="muted-copy">{project.client} · Shift: {journal.shift} · Weather: {journal.weather.afternoon || "Fine"}</p>
+
+      {/* ── Header: greeting + project context ───────────────────── */}
+      <div className="dash-header">
+        <div className="dash-header-left">
+          <p className="dash-greeting">{greeting}, {store.user?.name.split(" ")[0]}</p>
+          <h2 className="dash-project-name">{project.name}</h2>
+          <div className="dash-context-pills">
+            <span className="dash-pill accent"><Building2 size={11} /> {store.site.name}</span>
+            <span className="dash-pill">{project.client}</span>
+            <span className="dash-pill">{journal.shift} shift</span>
+            <span className="dash-pill">{journal.weather.afternoon || "Fine weather"}</span>
+            <span className={`dash-pill ${journal.status === "Approved" ? "pill-good" : journal.status === "Draft" ? "pill-warn" : "pill-info"}`}>
+              Journal: {journal.status}
+            </span>
+          </div>
         </div>
-        {renderQuickActions()}
+        <div className="dash-header-right">
+          <div className="dash-date-box">
+            <span className="dash-date-day">{new Date().toLocaleDateString("en-GB", { weekday: "long" })}</span>
+            <strong className="dash-date-num">{new Date().getDate()}</strong>
+            <span className="dash-date-month">{new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</span>
+          </div>
+        </div>
       </div>
 
-      {/* ── Metric Cards Grid ── */}
+      {/* ── KPI Metric Cards ──────────────────────────────────────── */}
       <div className="metric-grid">
         {metrics.map(m => (
           <article className={`metric ${m.tone}`} key={m.label}>
@@ -442,66 +383,251 @@ export function Dashboard({ onNavigate }: { onNavigate?: (view: any) => void }) 
         ))}
       </div>
 
-      {/* ── Content Grid ── */}
-      <div className="content-grid">
-        <section className="panel wide">
+      {/* ── Main 3-col grid ───────────────────────────────────────── */}
+      <div className="dash-main-grid">
+
+        {/* ── Col 1 + 2: Today's journal strip ─── */}
+        <section className="panel dash-today">
           <div className="panel-head">
             <div>
-              <h2>Today's site record</h2>
-              <p>{formatDate(journal.date)} · {journal.shift} shift · {journal.weather.afternoon}</p>
+              <h2>Today's journal</h2>
+              <p>{formatDate(journal.date)} · {journal.shift} shift</p>
             </div>
-            <StatusBadge status={journal.status} />
-          </div>
-          <div className="site-visual" aria-label="Construction site illustration">
-            <div className="skyline"><span className="tower t1" /><span className="tower t2" /><span className="tower t3" /><span className="crane" /></div>
-            <div className="record-summary">
-              <strong>{todayActs[0]?.name ?? "No activity recorded yet"}</strong>
-              <p>{journal.summary || "Open the daily journal to capture work, labor, safety and evidence."}</p>
+            <div className="dash-today-actions">
+              <StatusBadge status={journal.status} />
+              {onNavigate && (
+                <button className="primary-btn compact-btn" type="button" onClick={() => onNavigate("journal")}>
+                  Open journal
+                </button>
+              )}
             </div>
           </div>
-          <div className="stat-pills">
-            <span>{laborToday} workers</span>
-            <span>{todayActs.length} activities</span>
-            <span>{photosToday} photos</span>
-            <span>{progress}% of planned qty</span>
+
+          {/* Summary row */}
+          {journal.summary ? (
+            <p className="dash-summary-text">{journal.summary}</p>
+          ) : (
+            <p className="dash-summary-empty">No summary yet — open the journal to record today's work.</p>
+          )}
+
+          {/* 4 stat tiles */}
+          <div className="dash-stat-tiles">
+            <div className="dash-stat-tile">
+              <HardHat size={18} className="tile-icon" />
+              <strong>{laborToday}</strong>
+              <span>Workers on site</span>
+            </div>
+            <div className="dash-stat-tile">
+              <CalendarDays size={18} className="tile-icon" />
+              <strong>{todayActs.length}</strong>
+              <span>Activities logged</span>
+            </div>
+            <div className="dash-stat-tile">
+              <Camera size={18} className="tile-icon" />
+              <strong>{photosToday}</strong>
+              <span>Photos captured</span>
+            </div>
+            <div className="dash-stat-tile">
+              <TrendingUp size={18} className="tile-icon" />
+              <strong>{progress}%</strong>
+              <span>Planned qty done</span>
+            </div>
           </div>
-          <div className="timeline">
-            {state.safety.filter(s => s.journalId === journal.id).slice(0, 1).map(s => <div key={s.id}><time>HSE</time><span>{s.title}</span></div>)}
-            {state.quality.filter(q => q.journalId === journal.id).slice(0, 1).map(q => <div key={q.id}><time>QA</time><span>{q.type} · {q.result}</span></div>)}
-            {openIssues.slice(0, 1).map(i => <div key={i.id}><time>Delay</time><span>{i.title}</span></div>)}
-            {state.materials.filter(m => m.journalId === journal.id).slice(0, 1).map(m => <div key={m.id}><time>Material</time><span>{m.name} · {m.deliveryNote}</span></div>)}
-          </div>
+
+          {/* Today's records feed */}
+          {(todaySafety.length > 0 || todayQuality.length > 0 || todayMaterials.length > 0 || openIssues.length > 0) && (
+            <div className="dash-feed">
+              {todaySafety.slice(0, 2).map(s => (
+                <div className="dash-feed-row" key={s.id}>
+                  <span className={`feed-tag feed-${s.risk === "High" || s.risk === "Critical" ? "danger" : "warn"}`}>
+                    <ShieldCheck size={11} /> HSE
+                  </span>
+                  <span className="feed-text">{s.title}</span>
+                  <span className="feed-meta">{s.risk}</span>
+                </div>
+              ))}
+              {todayQuality.slice(0, 2).map(q => (
+                <div className="dash-feed-row" key={q.id}>
+                  <span className={`feed-tag feed-${q.result === "Pass" ? "good" : "danger"}`}>
+                    <CheckCircle2 size={11} /> QA
+                  </span>
+                  <span className="feed-text">{q.type || q.reference}</span>
+                  <span className="feed-meta">{q.result}</span>
+                </div>
+              ))}
+              {todayMaterials.slice(0, 2).map(m => (
+                <div className="dash-feed-row" key={m.id}>
+                  <span className="feed-tag feed-info">
+                    <PackageCheck size={11} /> Delivery
+                  </span>
+                  <span className="feed-text">{m.name}</span>
+                  <span className="feed-meta">{m.qtyDelivered} {m.unit}</span>
+                </div>
+              ))}
+              {openIssues.slice(0, 2).map(i => (
+                <div className="dash-feed-row" key={i.id}>
+                  <span className="feed-tag feed-danger">
+                    <AlertTriangle size={11} /> Issue
+                  </span>
+                  <span className="feed-text">{i.title}</span>
+                  <span className="feed-meta">{i.lostHours}h lost</span>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
-        <section className="panel">
-          <div className="panel-head">
-            <h2>Executive signals</h2>
-            <span className="count">{progress}%</span>
-          </div>
-          <ul className="signal-list">
-            <li onClick={() => onNavigate?.("projects")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
-              <Building2 size={18} />
-              <b>{state.projects.filter(p => p.status === "Active").length} active projects</b>
-              <span>{state.sites.length} sites across the workspace</span>
-            </li>
-            <li onClick={() => onNavigate?.("team")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
-              <UsersRound size={18} />
-              <b>{state.users.filter(u => u.active).length} workspace users</b>
-              <span>{new Set(state.users.map(u => u.role)).size} role categories</span>
-            </li>
-            <li onClick={() => onNavigate?.("approvals")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
-              <LockKeyhole size={18} />
-              <b>{pendingApprovals} journals pending review</b>
-              <span>{ncrs.length} open NCRs · {openRFIs.length} open RFIs</span>
-            </li>
-            <li onClick={() => onNavigate?.("issues")} style={{ cursor: onNavigate ? "pointer" : "default" }}>
-              <AlertTriangle size={18} />
-              <b>{openIssues.length} active delays & issues</b>
-              <span>{openIssues.filter(i => i.category === "Weather" || i.category === "Late delivery").length} weather/delivery causes</span>
-            </li>
-          </ul>
-        </section>
+        {/* ── Col 3: Sidebar panels ─────────────── */}
+        <div className="dash-sidebar">
+
+          {/* Project progress */}
+          <section className="panel dash-progress-panel">
+            <div className="panel-head">
+              <h2>Project progress</h2>
+              <strong className="dash-pct">{project.progress}%</strong>
+            </div>
+            <div className="dash-progress-bar-wrap">
+              <div className="dash-progress-track">
+                <div className="dash-progress-fill" style={{ width: `${project.progress}%` }} />
+              </div>
+            </div>
+            <div className="dash-progress-meta">
+              <span>{project.startDate || "—"}</span>
+              <span>{project.endDate || "Ongoing"}</span>
+            </div>
+          </section>
+
+          {/* Quick actions */}
+          {onNavigate && (
+            <section className="panel dash-actions-panel">
+              <p className="dash-actions-label">Quick actions</p>
+              <div className="dash-actions-grid">
+                {(renderQuickActions() as any)?.props?.children?.[1]?.props?.children?.map?.((btn: any) => btn) ?? null}
+              </div>
+            </section>
+          )}
+
+          {/* Workspace signals */}
+          <section className="panel dash-signals-panel">
+            <p className="dash-actions-label">Workspace at a glance</p>
+            <div className="dash-signals-list">
+              <button type="button" className="dash-signal-row" onClick={() => onNavigate?.("approvals")}>
+                <span className={`signal-dot ${pendingApprovals > 0 ? "dot-warn" : "dot-good"}`} />
+                <span className="signal-label">Journals in review</span>
+                <strong className="signal-val">{pendingApprovals}</strong>
+              </button>
+              <button type="button" className="dash-signal-row" onClick={() => onNavigate?.("issues")}>
+                <span className={`signal-dot ${openIssues.length > 0 ? "dot-danger" : "dot-good"}`} />
+                <span className="signal-label">Open issues & delays</span>
+                <strong className="signal-val">{openIssues.length}</strong>
+              </button>
+              <button type="button" className="dash-signal-row" onClick={() => onNavigate?.("quality")}>
+                <span className={`signal-dot ${ncrs.length > 0 ? "dot-danger" : "dot-good"}`} />
+                <span className="signal-label">Open NCRs</span>
+                <strong className="signal-val">{ncrs.length}</strong>
+              </button>
+              <button type="button" className="dash-signal-row" onClick={() => onNavigate?.("instructions")}>
+                <span className={`signal-dot ${openRFIs.length > 0 ? "dot-warn" : "dot-good"}`} />
+                <span className="signal-label">Open RFIs</span>
+                <strong className="signal-val">{openRFIs.length}</strong>
+              </button>
+              <button type="button" className="dash-signal-row" onClick={() => onNavigate?.("issues")}>
+                <span className="signal-dot dot-info" />
+                <span className="signal-label">Total lost hours</span>
+                <strong className="signal-val">{totalLostHours}h</strong>
+              </button>
+              <button type="button" className="dash-signal-row" onClick={() => onNavigate?.("team")}>
+                <span className="signal-dot dot-good" />
+                <span className="signal-label">Active team members</span>
+                <strong className="signal-val">{state.users.filter(u => u.active).length}</strong>
+              </button>
+            </div>
+          </section>
+
+        </div>
       </div>
+
+      {/* ── Quick actions rendered properly ──────────────────────── */}
+      {onNavigate && (
+        <div className="panel dash-quick-panel">
+          <p className="dash-actions-label">Quick actions</p>
+          <div className="dash-quick-buttons">
+            {(() => {
+              const actions: Array<{ view: string; label: string; icon: any; badge?: number }> = [];
+              if (role === "Project Manager" || role === "Organization Admin") {
+                actions.push(
+                  { view: "approvals", label: "Approvals", icon: LockKeyhole, badge: pendingApprovals },
+                  { view: "issues", label: "Issues & Delays", icon: AlertTriangle, badge: openIssues.length },
+                  { view: "instructions", label: "RFIs", icon: FileText, badge: openRFIs.length },
+                  { view: "reports", label: "Reports", icon: BarChart3 },
+                  { view: "projects", label: "Projects", icon: Building2 },
+                  { view: "team", label: "Team", icon: UsersRound }
+                );
+              } else if (role === "Site Engineer") {
+                actions.push(
+                  { view: "approvals", label: "Approvals", icon: LockKeyhole, badge: pendingApprovals },
+                  { view: "quality", label: "Quality", icon: CheckCircle2, badge: ncrs.length },
+                  { view: "instructions", label: "RFIs", icon: FileText, badge: openRFIs.length },
+                  { view: "activities", label: "Activities", icon: CalendarDays },
+                  { view: "materials", label: "Materials", icon: PackageCheck }
+                );
+              } else if (role === "Site Supervisor") {
+                actions.push(
+                  { view: "journal", label: "Journal", icon: ClipboardCheck },
+                  { view: "activities", label: "Activities", icon: CalendarDays },
+                  { view: "resources", label: "Labor & Plant", icon: HardHat },
+                  { view: "safety", label: "Safety", icon: ShieldCheck, badge: highRisk.length },
+                  { view: "evidence", label: "Evidence", icon: Camera }
+                );
+              } else if (role === "HSE Officer") {
+                actions.push(
+                  { view: "safety", label: "Safety Register", icon: ShieldCheck, badge: highRisk.length },
+                  { view: "visitors", label: "Visitors", icon: MapPinned },
+                  { view: "issues", label: "Safety Delays", icon: AlertTriangle },
+                  { view: "evidence", label: "Photos", icon: Camera },
+                  { view: "reports", label: "HSE Reports", icon: BarChart3 }
+                );
+              } else if (role === "Quality Engineer") {
+                actions.push(
+                  { view: "quality", label: "Quality", icon: CheckCircle2, badge: ncrs.length },
+                  { view: "materials", label: "Material QC", icon: PackageCheck },
+                  { view: "issues", label: "NCR Issues", icon: AlertTriangle },
+                  { view: "evidence", label: "Photos", icon: Camera },
+                  { view: "reports", label: "QA Reports", icon: BarChart3 }
+                );
+              } else if (role === "Project Owner / Client") {
+                actions.push(
+                  { view: "approvals", label: "Approvals", icon: LockKeyhole, badge: pendingApprovals },
+                  { view: "projects", label: "Projects", icon: Building2 },
+                  { view: "reports", label: "Reports", icon: BarChart3 },
+                  { view: "history", label: "Journal Diary", icon: History },
+                  { view: "evidence", label: "Evidence", icon: Camera }
+                );
+              } else {
+                actions.push(
+                  { view: "journal", label: "Journal", icon: ClipboardCheck },
+                  { view: "activities", label: "Activities", icon: CalendarDays },
+                  { view: "safety", label: "Safety", icon: ShieldCheck },
+                  { view: "reports", label: "Reports", icon: BarChart3 }
+                );
+              }
+              return actions.map(act => {
+                const Icon = act.icon;
+                return (
+                  <button key={act.view} type="button" className="dash-quick-btn" onClick={() => onNavigate(act.view)}>
+                    <Icon size={15} />
+                    <span>{act.label}</span>
+                    {typeof act.badge === "number" && act.badge > 0 && (
+                      <i className="dash-quick-badge">{act.badge}</i>
+                    )}
+                  </button>
+                );
+              });
+            })()}
+          </div>
+        </div>
+      )}
+
     </section>
   );
 }
