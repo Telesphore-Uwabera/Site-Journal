@@ -266,6 +266,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const user = state.users.find(u => u.id === state.sessionUserId) ?? null;
 
+  const POLL_MS = 3 * 60 * 1000; // 3 minutes
+  useEffect(() => {
+    if (!user) return;
+    const id = setInterval(async () => {
+      if (!navigator.onLine) return;
+      try {
+        const data = await api<{ workspace: AppState }>("/api/workspace");
+        setState(prev => keepView(prev, data.workspace));
+      } catch { /* silent — network failure should not interrupt the user */ }
+    }, POLL_MS);
+    return () => clearInterval(id);
+  }, [user?.id]);
+
   const apiStore = useMemo<StoreApi>(() => {
     const visibleProjects = projectsForUser(user, state?.projects ?? []);
     const unassigned = Boolean(user && roleNeedsProjectAllocation(user.role) && !visibleProjects.length);
@@ -855,19 +868,27 @@ export function downloadText(filename: string, content: string, mime = "text/csv
 }
 
 export async function downloadXlsx(filename: string, sheets: Record<string, Array<Record<string, string | number | boolean>>>) {
-  const XLSX = await import("xlsx");
-  const wb = XLSX.utils.book_new();
+  const ExcelJS = (await import('exceljs')).default ?? await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Site Journal';
+  wb.created = new Date();
   for (const [name, rows] of Object.entries(sheets)) {
     if (!rows.length) continue;
-    const ws = XLSX.utils.json_to_sheet(rows);
-    // Auto-size columns based on content width
-    const cols = Object.keys(rows[0]).map(key => ({
-      wch: Math.max(key.length, ...rows.map(r => String(r[key] ?? "").length), 10)
-    }));
-    ws["!cols"] = cols;
-    XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+    const ws = wb.addWorksheet(name.slice(0, 31));
+    const headers = Object.keys(rows[0]);
+    ws.columns = headers.map(h => ({ header: h, key: h, width: Math.max(h.length + 2, 12) }));
+    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF132225' } };
+    ws.getRow(1).height = 20;
+    for (const row of rows) ws.addRow(row);
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: headers.length } };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
   }
-  XLSX.writeFile(wb, filename);
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function toCsv(headers: string[], rows: Array<Array<string | number | boolean>>) {

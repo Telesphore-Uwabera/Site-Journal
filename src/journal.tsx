@@ -160,11 +160,27 @@ function JournalEditor({ setToast }: { setToast: (msg: string) => void }) {
   return (
     <section className="journal-layout">
       <aside className="stepper" aria-label="Journal sections">
-        {roleSteps.map(([id, label]) => (
-          <button className={`step ${activeSection === id ? "active" : ""}`} key={id} onClick={() => setSection(id)} type="button">
-            {label}
-          </button>
-        ))}
+        {roleSteps.map(([id, label]) => {
+          const count = id === "summary" || id === "signoff" ? null
+            : id === "activities" ? counts.activities
+            : id === "labor" ? counts.labor
+            : id === "equipment" ? counts.equipment
+            : id === "materials" ? counts.materials
+            : id === "safety" ? counts.safety
+            : id === "quality" ? counts.quality
+            : id === "visitors" ? counts.visitors + counts.instructions
+            : id === "issues" ? counts.issues
+            : id === "evidence" ? counts.photos
+            : null;
+          return (
+            <button className={`step ${activeSection === id ? "active" : ""}`} key={id} onClick={() => setSection(id)} type="button">
+              {label}
+              {count !== null && (
+                <span className={`step-count ${count > 0 ? "step-count-active" : "step-count-empty"}`}>{count}</span>
+              )}
+            </button>
+          );
+        })}
       </aside>
       <div className="journal-form">
         <div className="journal-meta">
@@ -275,11 +291,17 @@ function SummarySection({ locked }: { locked: boolean }) {
       </Field>
       <h3 className="subhead">Weather & site conditions</h3>
       <FormGrid cols={3}>
-        <Field label="Morning"><input value={j.weather.morning} disabled={locked} onChange={e => setWeather({ morning: e.target.value })} /></Field>
-        <Field label="Afternoon"><input value={j.weather.afternoon} disabled={locked} onChange={e => setWeather({ afternoon: e.target.value })} /></Field>
+        <Field label="Morning">
+          <BrandSelect disabled={locked} value={j.weather.morning} onChange={value => setWeather({ morning: value })} options={["", "Clear", "Partly cloudy", "Overcast", "Light rain", "Heavy rain", "Thunderstorm", "Foggy", "Windy"].map(s => ({ value: s, label: s || "Select…" }))} />
+        </Field>
+        <Field label="Afternoon">
+          <BrandSelect disabled={locked} value={j.weather.afternoon} onChange={value => setWeather({ afternoon: value })} options={["", "Clear", "Partly cloudy", "Overcast", "Light rain", "Heavy rain", "Thunderstorm", "Foggy", "Windy"].map(s => ({ value: s, label: s || "Select…" }))} />
+        </Field>
         <Field label="Rain"><input value={j.weather.rain} disabled={locked} onChange={e => setWeather({ rain: e.target.value })} /></Field>
         <Field label="Temperature"><input value={j.weather.temperature} disabled={locked} onChange={e => setWeather({ temperature: e.target.value })} /></Field>
-        <Field label="Wind"><input value={j.weather.wind} disabled={locked} onChange={e => setWeather({ wind: e.target.value })} /></Field>
+        <Field label="Wind">
+          <BrandSelect disabled={locked} value={j.weather.wind} onChange={value => setWeather({ wind: value })} options={["", "Calm", "Light breeze", "Moderate wind", "Strong wind", "Very strong wind"].map(s => ({ value: s, label: s || "Select…" }))} />
+        </Field>
         <Field label="Site condition">
           <BrandSelect disabled={locked} value={j.weather.siteCondition} onChange={value => setWeather({ siteCondition: value as typeof j.weather.siteCondition })} options={["Dry", "Wet", "Muddy"].map(s => ({ value: s, label: s }))} />
         </Field>

@@ -502,7 +502,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (view: any) => void }) 
             <section className="panel dash-actions-panel">
               <p className="dash-actions-label">Quick actions</p>
               <div className="dash-actions-grid">
-                {(renderQuickActions() as any)?.props?.children?.[1]?.props?.children?.map?.((btn: any) => btn) ?? null}
+                {null}
               </div>
             </section>
           )}
@@ -646,6 +646,7 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
   const [siteDraft, setSiteDraft] = useState({ name: "", location: "" });
   const [zoneName, setZoneName] = useState("");
   const [detailTab, setDetailTab] = useState<"setup" | "staff" | "danger">("setup");
+  const [mobileTab, setMobileTab] = useState<'list' | 'detail' | 'sites'>('list');
   const sites = store.state.sites.filter(s => s.projectId === store.project.id);
   const zones = store.state.zones.filter(z => sites.some(s => s.id === z.siteId));
   const siteZones = store.state.zones.filter(z => z.siteId === store.site.id);
@@ -681,8 +682,15 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
   return (
     <div className="projects-layout">
 
+      {/* ── Mobile tab switcher ─────────────────────────── */}
+      <div className="projects-mobile-tabs">
+        <button className={`projects-mobile-tab${mobileTab === 'list' ? ' active' : ''}`} onClick={() => setMobileTab('list')}>Projects</button>
+        <button className={`projects-mobile-tab${mobileTab === 'detail' ? ' active' : ''}`} onClick={() => setMobileTab('detail')}>Detail</button>
+        <button className={`projects-mobile-tab${mobileTab === 'sites' ? ' active' : ''}`} onClick={() => setMobileTab('sites')}>Sites</button>
+      </div>
+
       {/* ── Left: Project list ─────────────────────────── */}
-      <aside className="projects-aside">
+      <aside className="projects-aside" data-mobile-tab="list" style={mobileTab !== 'list' ? { display: 'none' } : undefined}>
         <div className="projects-aside-head">
           <div>
             <strong>{store.state.organization.name}</strong>
@@ -732,7 +740,7 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
       </aside>
 
       {/* ── Centre: Project detail ─────────────────────── */}
-      <div className="projects-detail panel">
+      <div className="projects-detail panel" data-mobile-tab="detail" style={mobileTab !== 'detail' ? { display: 'none' } : undefined}>
 
         {/* Header */}
         <div className="proj-detail-head">
@@ -822,7 +830,7 @@ export function ProjectsView({ setToast }: { setToast: (msg: string) => void }) 
       </div>
 
       {/* ── Right: Sites & Zones ──────────────────────── */}
-      <aside className="projects-sites panel">
+      <aside className="projects-sites panel" data-mobile-tab="sites" style={mobileTab !== 'sites' ? { display: 'none' } : undefined}>
         <div className="panel-head">
           <h2>Sites &amp; Zones</h2>
           {canEdit && (
@@ -1183,26 +1191,38 @@ export function ApprovalsView({ setToast, openJournal }: { setToast: (msg: strin
         </div>
       </div>
       <DataTable
-        headers={["Journal", "Date", "Site", "Author", "Status", ""]}
-        rows={queue.map(j => [
-          j.number,
-          formatDate(j.date),
-          store.state.sites.find(s => s.id === j.siteId)?.name ?? "—",
-          j.preparedBy,
-          <StatusBadge status={j.status} />,
-          <div className="row-actions" key={j.id}>
-            <IconBtn label={`Review ${j.number}`} onClick={async () => { store.setJournal(j.id); openJournal(); setToast(`Opened ${j.number}`); }}><Eye size={16} /></IconBtn>
-            {canApprove && (j.status === "Submitted" || j.status === "Amended") && (
-              <IconBtn label={`Approve ${j.number}`} tone="success" onClick={async () => {
-                const err = await store.approveJournal(j.id);
-                setToast(err ?? `${j.number} approved`);
-              }}><CheckCircle2 size={16} /></IconBtn>
-            )}
-            {canApprove && j.status === "Submitted" && (
-              <IconBtn label={`Return ${j.number}`} tone="danger" onClick={async () => { setReturning(j.id); setComments(j.reviewerComments); }}><RotateCcw size={16} /></IconBtn>
-            )}
-          </div>
-        ])}
+        headers={["Journal", "Date", "Site", "Author", "Status", "Stage", ""]}
+        rows={queue.map(j => {
+          const stageLabel =
+            !j.reviewStage || j.reviewStage === 'none' || j.reviewStage === 'manager' ? 'Awaiting Manager'
+            : j.reviewStage === 'engineer' ? 'Awaiting Engineer'
+            : j.reviewStage === 'final' ? 'Final Review'
+            : 'Awaiting Manager';
+          const stageTone =
+            stageLabel === 'Awaiting Manager' ? 'warn'
+            : stageLabel === 'Awaiting Engineer' ? 'info'
+            : 'submitted';
+          return [
+            j.number,
+            formatDate(j.date),
+            store.state.sites.find(s => s.id === j.siteId)?.name ?? "—",
+            j.preparedBy,
+            <StatusBadge status={j.status} />,
+            <span className={`approval-stage-badge stage-${stageTone}`} key={`stage-${j.id}`}>{stageLabel}</span>,
+            <div className="row-actions" key={j.id}>
+              <IconBtn label={`Review ${j.number}`} onClick={async () => { store.setJournal(j.id); openJournal(); setToast(`Opened ${j.number}`); }}><Eye size={16} /></IconBtn>
+              {canApprove && (j.status === "Submitted" || j.status === "Amended") && (
+                <IconBtn label={`Approve ${j.number}`} tone="success" onClick={async () => {
+                  const err = await store.approveJournal(j.id);
+                  setToast(err ?? `${j.number} approved`);
+                }}><CheckCircle2 size={16} /></IconBtn>
+              )}
+              {canApprove && j.status === "Submitted" && (
+                <IconBtn label={`Return ${j.number}`} tone="danger" onClick={async () => { setReturning(j.id); setComments(j.reviewerComments); }}><RotateCcw size={16} /></IconBtn>
+              )}
+            </div>
+          ];
+        })}
         empty={<EmptyState title="Nothing waiting" hint="Submitted journals will appear here for engineer / manager review." />}
       />
       {returning && (

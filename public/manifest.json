@@ -1,0 +1,13 @@
+{
+  "name": "Construction Site Journal",
+  "short_name": "Site Journal",
+  "description": "Digital construction diary — record work, prove progress, control approvals.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#132225",
+  "theme_color": "#132225",
+  "orientation": "any",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

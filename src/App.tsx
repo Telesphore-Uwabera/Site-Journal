@@ -515,6 +515,11 @@ function Shell() {
     return () => mq.removeEventListener("change", close);
   }, []);
 
+  useEffect(() => {
+    const label = nav.find(n => n.id === view)?.label ?? "Dashboard";
+    document.title = `${label} \u2014 Site Journal`;
+  }, [view]);
+
   const title = nav.find(item => item.id === view)?.label ?? "Site Journal";
   const go = (next: View) => {
     if (!canAccessView(role, next)) {
@@ -692,12 +697,10 @@ function Root() {
   const store = useStore();
   if (!store.ready) {
     return (
-      <main className="auth-screen">
-        <section className="auth-panel">
-          <h2>Connecting</h2>
-          <p>Opening the Site Journal workspace…</p>
-        </section>
-      </main>
+      <div className="app-loading">
+        <BrandMark />
+        <p>Loading workspace\u2026</p>
+      </div>
     );
   }
   if (!store.user) return <AuthScreen />;
