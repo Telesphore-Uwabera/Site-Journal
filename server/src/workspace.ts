@@ -3,6 +3,8 @@ import { cloudinaryUrl } from "./cloudinary";
 import { prisma } from "./db";
 import { asRole, canSeeProject, emptyWeather, parseJson, type AuthedUser } from "./util";
 
+const DATE_WINDOW_DAYS = 90;
+
 function blank(value: string | null | undefined) {
   return value ? value : undefined;
 }
@@ -110,6 +112,8 @@ export function serializeSettings(row: {
 }
 
 export async function loadWorkspace(user: AuthedUser): Promise<AppState> {
+  // Only load journals from the last DATE_WINDOW_DAYS days to keep workspace payload manageable
+  const dateFrom = new Date(Date.now() - DATE_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
   const [organization, settingsRow, users, projects, sites, zones, journals, activities, labor, equipment, materials, safety, quality, visitors, instructions, issues, photos, notifications, auditLogs] = await Promise.all([
     prisma.organization.findFirst(),
     prisma.settings.findUnique({ where: { id: "default" } }),
@@ -117,7 +121,7 @@ export async function loadWorkspace(user: AuthedUser): Promise<AppState> {
     prisma.project.findMany({ orderBy: { name: "asc" } }),
     prisma.site.findMany({ orderBy: { name: "asc" } }),
     prisma.zone.findMany({ orderBy: { name: "asc" } }),
-    prisma.journal.findMany({ orderBy: [{ date: "desc" }, { number: "desc" }] }),
+    prisma.journal.findMany({ where: { date: { gte: dateFrom } }, orderBy: [{ date: "desc" }, { number: "desc" }] }),
     prisma.activity.findMany(),
     prisma.laborRecord.findMany(),
     prisma.equipmentLog.findMany(),
@@ -129,7 +133,7 @@ export async function loadWorkspace(user: AuthedUser): Promise<AppState> {
     prisma.issue.findMany(),
     prisma.photo.findMany({ orderBy: { takenAt: "desc" } }),
     prisma.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 40 }),
-    prisma.auditEvent.findMany({ orderBy: { at: "desc" }, take: 400 })
+    prisma.auditEvent.findMany({ orderBy: { at: "desc" }, take: 100 })
   ]);
 
   const visible = new Set(projects.filter(p => canSeeProject(user, p.id)).map(p => p.id));

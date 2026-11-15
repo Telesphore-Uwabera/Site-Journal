@@ -3,7 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
-import { nowIso, uid } from "./util";
+import { nowIso, todayIso, uid } from "./util";
+
+const today = todayIso();
+const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
 
 const ROOT = path.join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 export const DATA_DIR = path.join(ROOT, "data");
@@ -25,9 +28,9 @@ const I = {
   sEast: "site-kcb-east",
   sMus: "site-mus-1",
   sAir: "site-air-1",
-  jToday: "jnl-kcb-2026-0824",
-  jPrev: "jnl-kcb-2026-0823",
-  jMus: "jnl-mus-2026-0824"
+  get jToday() { return `jnl-kcb-${today.replaceAll("-", "")}`; },
+  get jPrev()  { return `jnl-kcb-${yesterday.replaceAll("-", "")}`; },
+  get jMus()   { return `jnl-mus-${today.replaceAll("-", "")}`; }
 };
 
 function stamp() {
@@ -165,7 +168,7 @@ export async function seedIfEmpty(force = false) {
 
   await prisma.journal.create({
     data: {
-      id: I.jToday, number: "SJ-20260824-001", projectId: I.pKcb, siteId: I.sMain, date: "2026-08-24",
+      id: I.jToday, number: `SJ-${today.replaceAll("-", "")}-001`, projectId: I.pKcb, siteId: I.sMain, date: today,
       shift: "Day", status: "Draft", reviewStage: "none", preparedBy: "Patrick Habimana", supervisor: "Patrick Habimana",
       weather: weatherToday,
       summary: "Foundation reinforcement completed at Grid A1–A5. Concrete placement reached 42 m³. Afternoon rain affected external drainage work for approximately 90 minutes.",
@@ -176,12 +179,12 @@ export async function seedIfEmpty(force = false) {
       progressSummary: "Footing pour 84% of planned daily quantity. Drainage excavation 44% of planned.",
       decisions: "Reschedule remaining drainage to tomorrow morning. Keep vibrators on standby for residual pour.",
       attention: "Waterproofing sample NCR-018 still awaiting consultant approval.",
-      createdAt: "2026-08-24T06:40:00.000Z", updatedAt: "2026-08-24T15:45:00.000Z"
+      createdAt: `${today}T06:40:00.000Z`, updatedAt: `${today}T15:45:00.000Z`
     }
   });
   await prisma.journal.create({
     data: {
-      id: I.jPrev, number: "SJ-20260823-001", projectId: I.pKcb, siteId: I.sMain, date: "2026-08-23",
+      id: I.jPrev, number: `SJ-${yesterday.replaceAll("-", "")}-001`, projectId: I.pKcb, siteId: I.sMain, date: yesterday,
       shift: "Day", status: "Approved", reviewStage: "none", preparedBy: "Patrick Habimana", supervisor: "Patrick Habimana",
       weather: weatherPrev,
       summary: "Formwork for footing A1–A5 completed. Rebar delivery received and stacked in north yard.",
@@ -193,18 +196,18 @@ export async function seedIfEmpty(force = false) {
       decisions: "Pour scheduled for 24 August subject to inspection.",
       attention: "Confirm concrete batching slot with supplier.",
       reviewerComments: "Approved. Evidence complete.",
-      approvedAt: "2026-08-23T18:10:00.000Z", approvedBy: "Aline Mukamana",
-      submittedAt: "2026-08-23T17:20:00.000Z", reviewedAt: "2026-08-23T18:10:00.000Z",
-      createdAt: "2026-08-23T06:15:00.000Z", updatedAt: "2026-08-23T18:10:00.000Z"
+      approvedAt: `${yesterday}T18:10:00.000Z`, approvedBy: "Aline Mukamana",
+      submittedAt: `${yesterday}T17:20:00.000Z`, reviewedAt: `${yesterday}T18:10:00.000Z`,
+      createdAt: `${yesterday}T06:15:00.000Z`, updatedAt: `${yesterday}T18:10:00.000Z`
     }
   });
   await prisma.journal.create({
     data: {
-      id: I.jMus, number: "SJ-20260824-MUS", projectId: I.pMus, siteId: I.sMus, date: "2026-08-24",
+      id: I.jMus, number: `SJ-${today.replaceAll("-", "")}-MUS`, projectId: I.pMus, siteId: I.sMus, date: today,
       shift: "Day", status: "Submitted", reviewStage: "engineer", preparedBy: "Eric Ndayisaba", supervisor: "Eric Ndayisaba",
       weather: weatherMus,
       summary: "Cluster A strip footing excavation continued. Setting-out confirmed for plots 12–18.",
-      submittedAt: "2026-08-24T16:05:00.000Z",
+      submittedAt: `${today}T16:05:00.000Z`,
       ...stamp()
     }
   });
@@ -243,8 +246,8 @@ export async function seedIfEmpty(force = false) {
   });
   await prisma.safetyRecord.createMany({
     data: [
-      { id: "saf-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, type: "Toolbox talk", title: "Lifting operations", location: "Muster point", risk: "Medium", people: "54 attendees", action: "Acknowledged", owner: "Grace Ingabire", dueDate: "2026-08-24", status: "Closed", notes: "Focus on tag lines and exclusion zones." },
-      { id: "saf-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, type: "Observation", title: "Housekeeping near storage", location: "North laydown yard", risk: "Medium", people: "Store team", action: "Timber offcuts cleared", owner: "Patrick Habimana", dueDate: "2026-08-24", status: "Resolved", notes: "Corrected same day." }
+      { id: "saf-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, type: "Toolbox talk", title: "Lifting operations", location: "Muster point", risk: "Medium", people: "54 attendees", action: "Acknowledged", owner: "Grace Ingabire", dueDate: today, status: "Closed", notes: "Focus on tag lines and exclusion zones." },
+      { id: "saf-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, type: "Observation", title: "Housekeeping near storage", location: "North laydown yard", risk: "Medium", people: "Store team", action: "Timber offcuts cleared", owner: "Patrick Habimana", dueDate: today, status: "Resolved", notes: "Corrected same day." }
     ]
   });
   await prisma.qualityRecord.createMany({
@@ -262,24 +265,24 @@ export async function seedIfEmpty(force = false) {
   });
   await prisma.instruction.createMany({
     data: [
-      { id: "ins-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "SI-042", kind: "Instruction", subject: "Hold waterproofing until sample approved", issuedBy: "Consultant", receivedBy: "Site Engineer", location: "Basement B1", priority: "High", dueDate: "2026-08-26", detail: "Do not commence membrane works until NCR-018 is closed.", response: "Acknowledged. Works not started.", status: "Responded" },
-      { id: "ins-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "RFI-019", kind: "RFI", subject: "Basement sleeve opening size", issuedBy: "Site Engineer", receivedBy: "Architect", location: "Basement B1", priority: "Medium", dueDate: "2026-08-27", detail: "Confirm sleeve diameter at grid C/3 for MEP penetration.", response: "", status: "Open" }
+      { id: "ins-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "SI-042", kind: "Instruction", subject: "Hold waterproofing until sample approved", issuedBy: "Consultant", receivedBy: "Site Engineer", location: "Basement B1", priority: "High", dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10), detail: "Do not commence membrane works until NCR-018 is closed.", response: "Acknowledged. Works not started.", status: "Responded" },
+      { id: "ins-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "RFI-019", kind: "RFI", subject: "Basement sleeve opening size", issuedBy: "Site Engineer", receivedBy: "Architect", location: "Basement B1", priority: "Medium", dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10), detail: "Confirm sleeve diameter at grid C/3 for MEP penetration.", response: "", status: "Open" }
     ]
   });
   await prisma.issue.createMany({
     data: [
-      { id: "iss-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "DLY-088", category: "Weather", title: "Rain delay — external drainage", location: "East boundary", cause: "Afternoon rain", responsible: "Weather", lostHours: 1.5, impact: "35 m excavated vs 80 m planned", action: "Revise sequence for tomorrow morning", owner: "Patrick Habimana", dueDate: "2026-08-25", status: "Open", notes: "Work stopped 15:10–16:40." },
-      { id: "iss-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "DLY-089", category: "Late delivery", title: "Late concrete truck", location: "Foundation pour", cause: "Supplier traffic delay", responsible: "Cimerwa Batching", lostHours: 0.75, impact: "Pour finished 8 m³ under daily plan", action: "Confirm next slot with 30 min contingency", owner: "Eric Ndayisaba", dueDate: "2026-08-25", status: "In progress", notes: "" },
-      { id: "iss-3", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "ISS-031", category: "Design information", title: "Basement sleeve opening clarification", location: "Basement B1", cause: "Missing detail on S-108", responsible: "Consultant", lostHours: 0, impact: "Waterproofing hold on that bay", action: "RFI-019 issued", owner: "Eric Ndayisaba", dueDate: "2026-08-27", status: "Open", notes: "" }
+      { id: "iss-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "DLY-088", category: "Weather", title: "Rain delay — external drainage", location: "East boundary", cause: "Afternoon rain", responsible: "Weather", lostHours: 1.5, impact: "35 m excavated vs 80 m planned", action: "Revise sequence for tomorrow morning", owner: "Patrick Habimana", dueDate: new Date(Date.now() + 1 * 86400000).toISOString().slice(0, 10), status: "Open", notes: "Work stopped 15:10–16:40." },
+      { id: "iss-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "DLY-089", category: "Late delivery", title: "Late concrete truck", location: "Foundation pour", cause: "Supplier traffic delay", responsible: "Cimerwa Batching", lostHours: 0.75, impact: "Pour finished 8 m³ under daily plan", action: "Confirm next slot with 30 min contingency", owner: "Eric Ndayisaba", dueDate: new Date(Date.now() + 1 * 86400000).toISOString().slice(0, 10), status: "In progress", notes: "" },
+      { id: "iss-3", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, number: "ISS-031", category: "Design information", title: "Basement sleeve opening clarification", location: "Basement B1", cause: "Missing detail on S-108", responsible: "Consultant", lostHours: 0, impact: "Waterproofing hold on that bay", action: "RFI-019 issued", owner: "Eric Ndayisaba", dueDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10), status: "Open", notes: "" }
     ]
   });
   await prisma.photo.createMany({
     data: [
-      { id: "ph-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Grid A1 reinforcement before pour", category: "Progress", takenBy: "Patrick Habimana", takenAt: "2026-08-24T10:42:00.000Z", location: "Grid A1–A5" },
-      { id: "ph-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Inspection before concrete placement", category: "Quality", takenBy: "Diane Uwimana", takenAt: "2026-08-24T11:16:00.000Z", location: "Grid A1–A5" },
-      { id: "ph-3", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Concrete delivery CN-2218", category: "Delivery", takenBy: "Storekeeper", takenAt: "2026-08-24T13:21:00.000Z", location: "Pour point" },
-      { id: "ph-4", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Housekeeping observation at north yard", category: "Safety", takenBy: "Grace Ingabire", takenAt: "2026-08-24T09:18:00.000Z", location: "North laydown yard" },
-      { id: "ph-5", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Rain-affected east drainage trench", category: "Site Condition", takenBy: "Patrick Habimana", takenAt: "2026-08-24T15:20:00.000Z", location: "East boundary" }
+      { id: "ph-1", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Grid A1 reinforcement before pour", category: "Progress", takenBy: "Patrick Habimana", takenAt: `${today}T10:42:00.000Z`, location: "Grid A1–A5" },
+      { id: "ph-2", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Inspection before concrete placement", category: "Quality", takenBy: "Diane Uwimana", takenAt: `${today}T11:16:00.000Z`, location: "Grid A1–A5" },
+      { id: "ph-3", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Concrete delivery CN-2218", category: "Delivery", takenBy: "Storekeeper", takenAt: `${today}T13:21:00.000Z`, location: "Pour point" },
+      { id: "ph-4", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Housekeeping observation at north yard", category: "Safety", takenBy: "Grace Ingabire", takenAt: `${today}T09:18:00.000Z`, location: "North laydown yard" },
+      { id: "ph-5", projectId: I.pKcb, siteId: I.sMain, journalId: I.jToday, caption: "Rain-affected east drainage trench", category: "Site Condition", takenBy: "Patrick Habimana", takenAt: `${today}T15:20:00.000Z`, location: "East boundary" }
     ]
   });
 
@@ -296,11 +299,11 @@ export async function seedIfEmpty(force = false) {
   }
   await prisma.auditEvent.createMany({
     data: [
-      { id: "au-1", at: "2026-08-24T15:45:00.000Z", actor: "Patrick Habimana", action: "Updated", entity: "Journal", detail: "Draft SJ-20260824-001 autosaved" },
-      { id: "au-2", at: "2026-08-24T13:21:00.000Z", actor: "Storekeeper", action: "Uploaded", entity: "Evidence", detail: "Delivery photo CN-2218" },
-      { id: "au-3", at: "2026-08-24T11:16:00.000Z", actor: "Diane Uwimana", action: "Recorded", entity: "Quality", detail: "Reinforcement inspection passed" },
-      { id: "au-4", at: "2026-08-23T18:10:00.000Z", actor: "Aline Mukamana", action: "Approved", entity: "Journal", detail: "SJ-20260823-001 locked after approval" },
-      { id: "au-5", at: "2026-08-23T17:20:00.000Z", actor: "Patrick Habimana", action: "Submitted", entity: "Journal", detail: "SJ-20260823-001 submitted for review" }
+      { id: "au-1", at: `${today}T15:45:00.000Z`, actor: "Patrick Habimana", action: "Updated", entity: "Journal", detail: `Draft SJ-${today.replaceAll("-", "")}-001 autosaved` },
+      { id: "au-2", at: `${today}T13:21:00.000Z`, actor: "Storekeeper", action: "Uploaded", entity: "Evidence", detail: "Delivery photo CN-2218" },
+      { id: "au-3", at: `${today}T11:16:00.000Z`, actor: "Diane Uwimana", action: "Recorded", entity: "Quality", detail: "Reinforcement inspection passed" },
+      { id: "au-4", at: `${yesterday}T18:10:00.000Z`, actor: "Aline Mukamana", action: "Approved", entity: "Journal", detail: `SJ-${yesterday.replaceAll("-", "")}-001 locked after approval` },
+      { id: "au-5", at: `${yesterday}T17:20:00.000Z`, actor: "Patrick Habimana", action: "Submitted", entity: "Journal", detail: `SJ-${yesterday.replaceAll("-", "")}-001 submitted for review` }
     ]
   });
   return true;

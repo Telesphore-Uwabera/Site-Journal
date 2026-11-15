@@ -212,6 +212,7 @@ export async function createApp() {
   app.use(express.json({ limit: "2mb" }));
 
   const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false });
+  const workspaceLimit = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false });
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 8 * 1024 * 1024 },
@@ -264,8 +265,6 @@ export async function createApp() {
     }
   });
 
-  const resetTokens = new Map<string, { userId: string; email: string; expiresAt: number }>();
-
   app.post("/api/auth/forgot-password", async (req, res) => {
     const email = String(req.body?.email ?? "").trim().toLowerCase();
     if (!email || !email.includes("@")) return fail(res, 400, "Please enter a valid email address.");
@@ -274,8 +273,10 @@ export async function createApp() {
       return res.json({ ok: true, message: "If an account exists with this email, password reset instructions have been generated." });
     }
     const token = uid("rst") + "-" + Math.random().toString(36).slice(2, 10);
-    const expiresAt = Date.now() + 60 * 60 * 1000;
-    resetTokens.set(token, { userId: user.id, email: user.email, expiresAt });
+    const hashed = hashToken(token);
+    await prisma.passwordResetToken.create({
+      data: { id: uid("prt"), userId: user.id, tokenHash: hashed, expiresAt: new Date(Date.now() + 3600_000), used: false }
+    });
     await audit(user.name, "Requested", "PasswordReset", `Password reset requested for ${user.email}`);
     res.json({
       ok: true,
@@ -290,9 +291,9 @@ export async function createApp() {
     const nextPassword = String(req.body?.nextPassword ?? "").trim();
     if (!token) return fail(res, 400, "Reset token is required.");
     if (nextPassword.length < 8) return fail(res, 400, "Password must be at least 8 characters.");
-    const record = resetTokens.get(token);
-    if (!record || record.expiresAt < Date.now()) {
-      if (record) resetTokens.delete(token);
+    const hashed = hashToken(token);
+    const record = await prisma.passwordResetToken.findUnique({ where: { tokenHash: hashed } });
+    if (!record || record.used || record.expiresAt < new Date()) {
       return fail(res, 400, "Reset token has expired or is invalid. Please request a new one.");
     }
     const user = await prisma.user.findUnique({ where: { id: record.userId } });
@@ -302,7 +303,7 @@ export async function createApp() {
       where: { id: user.id },
       data: { passwordHash, mustChangePassword: false, failedLogins: 0, lockedUntil: "" }
     });
-    resetTokens.delete(token);
+    await prisma.passwordResetToken.update({ where: { tokenHash: hashed }, data: { used: true } });
     await audit(user.name, "Reset", "PasswordReset", `Password was successfully self-reset for ${user.email}`);
     res.json({ ok: true, message: "Your password has been reset successfully. You can now sign in." });
   });
@@ -337,7 +338,7 @@ export async function createApp() {
     res.json({ user: publicUser(req.user!), workspace });
   });
 
-  app.get("/api/workspace", requireAuth, async (req, res) => {
+  app.get("/api/workspace", requireAuth, workspaceLimit, async (req, res) => {
     res.json(await loadWorkspace(req.user!));
   });
 
@@ -634,6 +635,7 @@ export async function createApp() {
     delete patch.id;
     delete patch.url;
     delete patch.dataUrl;
+    for (const key of ['id', 'projectId', 'siteId', 'journalId', '_id']) delete patch[key];
     const updated = await (KIND_MODELS[kind]() as { update: (args: { where: { id: string }; data: object }) => Promise<object> }).update({
       where: { id: req.params.id },
       data: patch
@@ -752,8 +754,11 @@ export async function createApp() {
     if (!canManageProjects(asRole(user.role))) return fail(res, 403, "Your role cannot edit projects.");
     if (!canSeeProject(user, req.params.id)) return fail(res, 403, "You are not allocated to this project.");
     if (req.body?.name !== undefined && !String(req.body.name).trim()) return fail(res, 400, "Project name is required.");
-    const updated = await prisma.project.update({ where: { id: req.params.id }, data: req.body });
-    await audit(user.name, "Updated", "Project", Object.keys(req.body ?? {}).join(", "));
+    const allowed = ["name", "code", "client", "contractor", "consultant", "location", "contractNo", "startDate", "endDate", "status", "timezone", "description", "progress"] as const;
+    const data: Record<string, unknown> = {};
+    for (const key of allowed) if (req.body?.[key] !== undefined) data[key] = req.body[key];
+    const updated = await prisma.project.update({ where: { id: req.params.id }, data });
+    await audit(user.name, "Updated", "Project", Object.keys(data).join(", "));
     res.json(updated);
   });
 

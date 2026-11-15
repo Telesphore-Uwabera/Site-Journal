@@ -183,6 +183,8 @@ model Activity {
   owner       String  @default("")
   status      String  @default("In progress")
   notes       String  @default("")
+
+  @@index([projectId])
 }
 
 model LaborRecord {
@@ -201,6 +203,8 @@ model LaborRecord {
   workArea    String  @default("")
   activity    String  @default("")
   notes       String  @default("")
+
+  @@index([projectId])
 }
 
 model EquipmentLog {
@@ -221,6 +225,8 @@ model EquipmentLog {
   fuel           String  @default("")
   status         String  @default("In use")
   notes          String  @default("")
+
+  @@index([projectId])
 }
 
 model MaterialRecord {
@@ -243,6 +249,8 @@ model MaterialRecord {
   qtyUsed       Float   @default(0)
   remaining     Float   @default(0)
   notes         String  @default("")
+
+  @@index([projectId])
 }
 
 model SafetyRecord {
@@ -261,6 +269,8 @@ model SafetyRecord {
   dueDate   String  @default("")
   status    String  @default("Open")
   notes     String  @default("")
+
+  @@index([projectId])
 }
 
 model QualityRecord {
@@ -279,6 +289,8 @@ model QualityRecord {
   ncr       String  @default("")
   action    String  @default("")
   status    String  @default("Open")
+
+  @@index([projectId])
 }
 
 model Visitor {
@@ -297,6 +309,8 @@ model Visitor {
   ppe          Boolean @default(true)
   accessArea   String  @default("")
   notes        String  @default("")
+
+  @@index([projectId])
 }
 
 model Instruction {
@@ -316,6 +330,8 @@ model Instruction {
   detail     String  @default("")
   response   String  @default("")
   status     String  @default("Open")
+
+  @@index([projectId])
 }
 
 model Issue {
@@ -337,6 +353,8 @@ model Issue {
   dueDate     String  @default("")
   status      String  @default("Open")
   notes       String  @default("")
+
+  @@index([projectId])
 }
 
 model Photo {
@@ -351,6 +369,8 @@ model Photo {
   takenAt   String  @default("")
   location  String  @default("")
   fileName  String  @default("")
+
+  @@index([projectId])
 }
 
 model Notification {
@@ -363,6 +383,8 @@ model Notification {
   read      Boolean @default(false)
   view      String  @default("dashboard")
   recordId  String  @default("")
+
+  @@index([userId, read])
 }
 
 model AuditEvent {
@@ -374,4 +396,15 @@ model AuditEvent {
   detail String
   before String @default("")
   after  String @default("")
+
+  @@index([at])
+}
+
+model PasswordResetToken {
+  id        String   @id @map("_id")
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
 }
